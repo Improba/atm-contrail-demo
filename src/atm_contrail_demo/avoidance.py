@@ -86,7 +86,7 @@ SECONDS_PER_YEAR = 365.25 * 24 * 3600.0
 #: To put CO2 on the same scale, its absolute global warming potential (the
 #: radiative forcing of 1 kg integrated over a time horizon, in W m-2 yr) is
 #: multiplied by the Earth's surface area and the number of seconds in a year.
-#: Teoh et al. (2024, Atmos. Chem. Phys. 24, 9401-9417) show that a contrail's EF,
+#: Borella et al. (2024, Atmos. Chem. Phys. 24, 9401-9417) show that a contrail's EF,
 #: converted the same way, is almost equal to its AGWP for any horizon longer than
 #: a year, so comparing contrail EF with this value is a GWP100-style comparison.
 #:

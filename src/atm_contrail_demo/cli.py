@@ -22,7 +22,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--n-flights", type=int, default=None, help="number of synthetic flights")
     p.add_argument("--date", default=None, help="day to simulate, YYYY-MM-DD (UTC)")
     p.add_argument("--out", default="outputs", help="output directory")
-    p.add_argument("--cache-dir", default="/home/user/era5-cache", help="ERA5 cache directory")
+    p.add_argument("--cache-dir", default="data/era5", help="ERA5 cache directory")
+    p.add_argument(
+        "--light",
+        action="store_true",
+        help="quick version: evening departures only (17:00-21:00 UTC), 4 h contrail "
+        "lifetime, about 11 hours of weather to download instead of 40",
+    )
     p.add_argument("-q", "--quiet", action="store_true", help="no progress output")
     return parser
 
@@ -41,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out,
         cache_dir=args.cache_dir,
         progress=not args.quiet,
+        light=args.light,
     )
     print(json.dumps(result.summary, indent=2))
     print(f"\nReport: {result.files['report']}")

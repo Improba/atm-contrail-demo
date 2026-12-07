@@ -32,6 +32,11 @@ log = logging.getLogger(__name__)
 #: Time step of the decimated SO6 export (seconds).
 SO6_DECIMATE_SECONDS = 60.0
 
+#: Departure window (UTC hours, start inclusive, end exclusive) of the light version.
+LIGHT_DEPARTURES = (17, 21)
+#: Contrail lifetime followed in the light version.
+LIGHT_MAX_AGE = np.timedelta64(4, "h")
+
 
 @dataclass
 class RunResult:
@@ -68,6 +73,13 @@ def weather_window(traffic: pd.DataFrame) -> tuple[tuple[float, float, float, fl
     return bbox, pd.Timestamp(traffic["time"].max()).ceil("h")
 
 
+def _evening_only(traffic: pd.DataFrame) -> pd.DataFrame:
+    """Keep the flights departing within LIGHT_DEPARTURES (UTC)."""
+    first = traffic.groupby("flight_id", sort=False)["time"].transform("min")
+    keep = (first.dt.hour >= LIGHT_DEPARTURES[0]) & (first.dt.hour < LIGHT_DEPARTURES[1])
+    return traffic[keep].reset_index(drop=True)
+
+
 def _step(timings: dict[str, float], name: str, tic: float, progress: bool) -> float:
     now = time.perf_counter()
     timings[name] = round(now - tic, 3)
@@ -83,16 +95,22 @@ def run(
     traffic: pd.DataFrame | None = None,
     met=None,
     rad=None,
-    cache_dir: str | Path = "/home/user/era5-cache",
+    cache_dir: str | Path = "data/era5",
     out_dir: str | Path = "outputs",
     weather: str = "era5",
     progress: bool = True,
+    light: bool = False,
 ) -> RunResult:
     """Run the whole study for ``scenario`` and write the outputs to ``out_dir``.
 
     ``traffic`` (a trajectory table) replaces the generated traffic when given.
     ``met`` and ``rad`` replace the weather when given; otherwise ``weather`` picks
     ERA5 (``"era5"``) or the small analytic field of the tests (``"synthetic"``).
+
+    ``light=True`` is a quick version for a first look: only flights departing between
+    LIGHT_DEPARTURES (UTC) are kept and contrails are followed for LIGHT_MAX_AGE instead
+    of 12 h, so about 11 hours of weather are needed instead of about 40. Night-time
+    contrails, the ones that warm, are kept.
     """
     if weather not in ("era5", "synthetic"):
         raise ValueError(f"unknown weather {weather!r}")
@@ -104,6 +122,9 @@ def run(
     # 1. Traffic
     if traffic is None:
         traffic = generate_traffic(scenario)
+    if light:
+        traffic = _evening_only(traffic)
+    max_age = LIGHT_MAX_AGE if light else np.timedelta64(12, "h")
     tic = _step(timings, "traffic", tic, progress)
 
     # 2. Weather
@@ -111,7 +132,16 @@ def run(
     if met is None or rad is None:
         bbox, end = weather_window(traffic)
         if weather == "era5":
-            met, rad = load_era5(scenario.start, end, bbox, cache_dir)
+            if light:
+                met, rad = load_era5(
+                    traffic["time"].min().floor("h"),
+                    end,
+                    bbox,
+                    cache_dir,
+                    pad_after=pd.Timedelta(LIGHT_MAX_AGE),
+                )
+            else:
+                met, rad = load_era5(scenario.start, end, bbox, cache_dir)
         else:
             first = scenario.start - pd.Timedelta(hours=1)
             hours = int((end - first) / pd.Timedelta(hours=1)) + 13
@@ -120,14 +150,14 @@ def run(
     tic = _step(timings, "weather", tic, progress)
 
     # 3. Baseline contrails
-    baseline = contrails.evaluate(traffic, met, rad)
+    baseline = contrails.evaluate(traffic, met, rad, max_age=max_age)
     tic = _step(timings, "contrails_baseline", tic, progress)
 
     # 4. Avoidance
     avoid = plan_avoidance(
         traffic,
         baseline,
-        evaluator=lambda t: contrails.evaluate(t, met, rad),
+        evaluator=lambda t: contrails.evaluate(t, met, rad, max_age=max_age),
         offsets_ft=scenario.offsets_ft,
     )
     tic = _step(timings, "avoidance", tic, progress)

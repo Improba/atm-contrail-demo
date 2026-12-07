@@ -108,3 +108,15 @@ def test_default_scenario_weather_window():
     bbox, end = weather_window(generate_traffic(Scenario()))
     assert bbox == (-10.0, 18.0, 38.0, 61.0)
     assert end == pd.Timestamp("2024-01-16 02:00")
+
+
+def test_light_keeps_evening_departures_only():
+    from atm_contrail_demo.config import Scenario
+    from atm_contrail_demo.pipeline import LIGHT_DEPARTURES, _evening_only
+    from atm_contrail_demo.traffic import generate_traffic
+
+    traffic = generate_traffic(Scenario(n_flights=300))
+    light = _evening_only(traffic)
+    first = light.groupby("flight_id")["time"].min()
+    assert 0 < light["flight_id"].nunique() < traffic["flight_id"].nunique()
+    assert first.dt.hour.between(LIGHT_DEPARTURES[0], LIGHT_DEPARTURES[1] - 1).all()

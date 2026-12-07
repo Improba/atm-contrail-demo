@@ -97,9 +97,9 @@ def _tiles(r: RunResult) -> str:
         ),
         _tile(
             "kpi-ef-reduction",
-            "contrail energy forcing reduction",
-            f'{a["contrail_ef_reduction_pct"]:.1f}%',
-            _fmt_energy(-a["contrail_ef_reduction_J"]),
+            "net contrail energy forcing, before → after",
+            f'{_fmt_energy(a["contrail_ef_before_J"])} → {_fmt_energy(a["contrail_ef_after_J"])}',
+            "negative means the remaining contrails cool on balance",
         ),
         _tile("kpi-fuel", "extra fuel", f'{a["extra_fuel_pct"]:+.2f}%', f'{a["extra_fuel_kg"]:+,.0f} kg'),
         _tile("kpi-net", "net climate effect", _fmt_energy(net), f"{net_word} (contrails + CO2)"),

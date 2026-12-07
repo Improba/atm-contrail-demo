@@ -1,0 +1,73 @@
+{
+  "scenario": {
+    "date": "2024-01-15",
+    "lon_min": -5.0,
+    "lon_max": 10.0,
+    "lat_min": 42.0,
+    "lat_max": 55.0,
+    "fl_min": 250,
+    "fl_max": 410,
+    "cell_deg": 1.5,
+    "layer_fl": 40,
+    "n_flights": 3000,
+    "seed": 42,
+    "capacity_factor": 1.1,
+    "capacity_percentile": 95.0,
+    "offsets_ft": [
+      -2000,
+      2000,
+      -4000,
+      4000
+    ]
+  },
+  "weather": "era5",
+  "backend": "cpp",
+  "n_flights": 3000,
+  "n_waypoints": 231275,
+  "contrails": {
+    "n_flights_forming_contrails": 730,
+    "n_flights_warming": 504,
+    "total_ef_J": 6639990826044969.0,
+    "total_length_km": 90208.72825718597
+  },
+  "avoidance": {
+    "n_flights": 3000,
+    "n_candidates": 504,
+    "n_rerouted": 243,
+    "share_rerouted": 0.081,
+    "contrail_ef_before_J": 6639990826044969.0,
+    "contrail_ef_after_J": -3178974396997719.0,
+    "contrail_ef_reduction_J": 9818965223042688.0,
+    "contrail_ef_reduction_pct": 147.8761865833968,
+    "fuel_before_kg": 6477960.792739256,
+    "fuel_after_kg": 6482066.833642364,
+    "extra_fuel_kg": 4106.0409031075305,
+    "extra_fuel_pct": 0.06338477546374989,
+    "net_before_J": 3.613222840084361e+16,
+    "net_after_J": 2.6331956766366944e+16,
+    "net_change_J": -9800271634476666.0,
+    "co2_ef_J_per_kg_co2": 1440729092.52
+  },
+  "sectors": {
+    "n_overloaded_sector_hours_baseline": 55,
+    "n_overloaded_sector_hours_scenario": 70,
+    "newly_overloaded": 16,
+    "resolved_overloaded": 1,
+    "max_excess_baseline": 9,
+    "max_excess_scenario": 9,
+    "total_entries_baseline": 24863,
+    "total_entries_scenario": 25030,
+    "total_entries_delta": 167,
+    "n_sectors": 360,
+    "n_sector_hours": 5409
+  },
+  "timings_s": {
+    "traffic": 0.171,
+    "weather": 1.333,
+    "contrails_baseline": 6.237,
+    "avoidance": 5.288,
+    "sectors": 0.034,
+    "exports": 14.387,
+    "report": 0.207
+  }
+}
