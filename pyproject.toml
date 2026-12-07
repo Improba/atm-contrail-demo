@@ -33,3 +33,6 @@ atm-contrail-demo = "atm_contrail_demo.cli:main"
 testpaths = ["tests"]
 addopts = "-m 'not network'"
 markers = ["network: needs internet access or real ERA5 data (skipped by default)"]
+
+[tool.setuptools.package-data]
+atm_contrail_demo = ["assets/*.svg"]

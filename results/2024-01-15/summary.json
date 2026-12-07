@@ -62,12 +62,12 @@
     "n_sector_hours": 5409
   },
   "timings_s": {
-    "traffic": 0.171,
-    "weather": 1.333,
-    "contrails_baseline": 6.237,
-    "avoidance": 5.288,
-    "sectors": 0.034,
-    "exports": 14.387,
-    "report": 0.207
+    "traffic": 0.189,
+    "weather": 1.576,
+    "contrails_baseline": 7.166,
+    "avoidance": 5.547,
+    "sectors": 0.035,
+    "exports": 14.357,
+    "report": 0.229
   }
 }

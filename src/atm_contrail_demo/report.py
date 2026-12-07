@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from pathlib import Path
 
 import numpy as np
@@ -10,43 +11,89 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from . import report_text
 from .pipeline import RunResult
 
-#: Colour per chosen offset (feet): colour-blind safe, distinct lightness.
-OFFSET_COLOURS = {-4000: "#1b5e8a", -2000: "#6fb1d6", 2000: "#e8a33d", 4000: "#b5530f"}
-_BASE = "#6b7280"
-_AVOID = "#0f766e"
-_ALERT = "#c2410c"
+#: Colour per chosen offset (feet): diverging set from the Improba palette.
+OFFSET_COLOURS = {-4000: "#203D52", -2000: "#3ECFD9", 2000: "#FFCC49", 4000: "#B077DD"}
+_NAVY, _NAVY_SOFT = "#203D52", "#2B4C66"
+_CYAN, _YELLOW, _PURPLE = "#3ECFD9", "#FFCC49", "#B077DD"
+_MUTED, _SOFT, _GRID, _PANEL = "#5A7386", "#8FA3B5", "#E3EAF0", "#F4F7F9"
+_BASE = _NAVY
+_AVOID = _CYAN
+_ALERT = _PURPLE
+_FONT = "Varela Round, system-ui, sans-serif"
+_FONT_URL = "https://fonts.googleapis.com/css2?family=Varela+Round&display=swap"
+_REPO_URL = "https://github.com/Improba/atm-contrail-demo"
 
 CSS = """
-:root{--ink:#1f2933;--muted:#5f6b76;--line:#e3e7eb;--bg:#fafbfc;--card:#fff}
+:root{--ink:#203D52;--muted:#5A7386;--soft:#8FA3B5;--line:#E3EAF0;--panel:#F4F7F9;
+ --cyan:#3ECFD9;--yellow:#FFCC49;--purple:#B077DD;
+ --grad:linear-gradient(90deg,#3ECFD9,#FFCC49,#B077DD)}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);line-height:1.55;
- font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-main{max-width:1080px;margin:0 auto;padding:32px 20px 64px}
-h1{font-size:1.7rem;margin:0 0 6px}
-h2{font-size:1.2rem;margin:40px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
-p.lead{font-size:1.05rem;color:var(--muted);max-width:760px}
-.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:22px 0}
-.tile{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
-.tile .v{font-size:1.6rem;font-weight:650;font-variant-numeric:tabular-nums}
-.tile .l{font-size:.85rem;color:var(--muted)}
-.tile .s{font-size:.8rem;color:var(--muted);margin-top:2px}
-table{border-collapse:collapse;width:100%;font-size:.9rem;background:var(--card)}
-th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right}
+body{margin:0;background:#fff;color:var(--ink);line-height:1.6;
+ font-family:"Varela Round",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-weight:400}
+header.top{max-width:1080px;margin:0 auto;padding:32px 20px 0}
+header.top .logo{height:36px;display:block;margin-bottom:28px}
+header.top .logo svg{height:36px;width:auto;display:block}
+.bar{height:4px;background:var(--grad);border-radius:2px}
+main{max-width:1080px;margin:0 auto;padding:8px 20px 48px}
+h1{font-size:2rem;line-height:1.2;margin:0 0 10px;color:var(--ink);font-weight:400}
+h2{font-size:1.25rem;font-weight:400;margin:56px 0 14px;padding-left:12px;color:var(--ink);
+ border-left:4px solid var(--cyan)}
+h2.y{border-left-color:var(--yellow)}h2.p{border-left-color:var(--purple)}
+p.lead{font-size:1.05rem;color:var(--muted);max-width:760px;margin:0 0 8px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px;margin:28px 0}
+.tile{background:var(--panel);border-radius:12px;padding:16px 18px;border-top:4px solid var(--cyan)}
+.tile.a-y{border-top-color:var(--yellow)}.tile.a-p{border-top-color:var(--purple)}
+.tile .v{font-size:1.6rem;color:var(--ink);font-variant-numeric:tabular-nums;line-height:1.3}
+.tile .l{font-size:.85rem;color:var(--muted);margin-top:2px}
+.tile .s{font-size:.8rem;color:var(--soft);margin-top:4px}
+table{border-collapse:collapse;width:100%;font-size:.9rem;background:#fff}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right}
 th:first-child,td:first-child{text-align:left}
-th{color:var(--muted);font-weight:600}
+th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:left}
+th{color:var(--muted);font-weight:400;background:var(--panel);border-bottom:2px solid var(--line);font-size:.82rem}
+tr:nth-child(even) td{background:#FAFBFC}
 .note{color:var(--muted);font-size:.9rem}
-.empty{padding:20px;border:1px dashed var(--line);border-radius:8px;color:var(--muted)}
-ul{padding-left:20px}
-footer{margin-top:40px;color:var(--muted);font-size:.8rem}
+.empty{padding:22px;background:var(--panel);border-radius:12px;color:var(--muted)}
+ul{padding-left:20px}li{margin-bottom:8px}
+.method{background:var(--panel);border-radius:12px;padding:8px 28px 18px;margin-top:8px}
+.method b{color:var(--ink)}
+footer{max-width:1080px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:.85rem}
+footer .bar{margin-bottom:20px}
+footer a{color:var(--ink);text-decoration:none;border-bottom:2px solid var(--cyan)}
+footer a:hover{border-bottom-color:var(--purple)}
+footer .meta{color:var(--soft);margin-top:6px;font-size:.8rem}
 """
 
 
-def _tile(tid: str, label: str, value: str, sub: str = "") -> str:
+def _logo_svg() -> str:
+    """Inline the Improba logo (light-background variant), sized by CSS."""
+    from importlib.resources import files
+
+    svg = (files("atm_contrail_demo") / "assets" / "improba_logo.svg").read_text(encoding="utf-8")
+    svg = re.sub(r"<svg\b[^>]*>", lambda m: re.sub(r'\s(width|height)="[^"]*"', "", m.group(0)).replace(
+        "<svg", '<svg role="img" aria-label="Improba"', 1), svg, count=1)
+    return svg
+
+
+def _style_fig(fig: go.Figure) -> None:
+    """Apply the brand font, colours and light grid to a figure."""
+    fig.update_layout(
+        font={"family": _FONT, "color": _NAVY, "size": 13},
+        colorway=[_CYAN, _PURPLE, _YELLOW, _NAVY, _NAVY_SOFT],
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="#FFFFFF",
+        hoverlabel={"font": {"family": _FONT}},
+    )
+    fig.update_xaxes(gridcolor=_GRID, linecolor=_GRID, zerolinecolor=_GRID)
+    fig.update_yaxes(gridcolor=_GRID, linecolor=_GRID, zerolinecolor=_GRID)
+
+
+def _tile(tid: str, label: str, value: str, sub: str = "", accent: str = "") -> str:
     sub_html = f'<div class="s">{html.escape(sub)}</div>' if sub else ""
     return (
-        f'<div class="tile" id="{tid}"><div class="v">{html.escape(value)}</div>'
+        f'<div class="tile{" a-" + accent if accent else ""}" id="{tid}"><div class="v">{html.escape(value)}</div>'
         f'<div class="l">{html.escape(label)}</div>{sub_html}</div>'
     )
 
@@ -100,24 +147,28 @@ def _tiles(r: RunResult) -> str:
             "net contrail energy forcing, before → after",
             f'{_fmt_energy(a["contrail_ef_before_J"])} → {_fmt_energy(a["contrail_ef_after_J"])}',
             "negative means the remaining contrails cool on balance",
+            "y",
         ),
-        _tile("kpi-fuel", "extra fuel", f'{a["extra_fuel_pct"]:+.2f}%', f'{a["extra_fuel_kg"]:+,.0f} kg'),
-        _tile("kpi-net", "net climate effect", _fmt_energy(net), f"{net_word} (contrails + CO2)"),
+        _tile("kpi-fuel", "extra fuel", f'{a["extra_fuel_pct"]:+.2f}%', f'{a["extra_fuel_kg"]:+,.0f} kg', "y"),
+        _tile("kpi-net", "net climate effect", _fmt_energy(net), f"{net_word} (contrails + CO2)", "y"),
         _tile(
             "kpi-overload-baseline",
             "overloaded sector-hours, baseline",
             _fmt_int(sec["n_overloaded_sector_hours_baseline"]),
+            accent="p",
         ),
         _tile(
             "kpi-overload-avoidance",
             "overloaded sector-hours, with avoidance",
             _fmt_int(sec["n_overloaded_sector_hours_scenario"]),
+            accent="p",
         ),
         _tile(
             "kpi-newly-overloaded",
             "newly overloaded sector-hours",
             _fmt_int(sec["newly_overloaded"]),
             f'{sec["resolved_overloaded"]:,} resolved',
+            "p",
         ),
     ]
     return '<div class="tiles">' + "".join(tiles) + "</div>"
@@ -142,7 +193,7 @@ def _map(r: RunResult) -> go.Figure | None:
         fig.add_trace(
             go.Scattergeo(
                 lon=pos["longitude"], lat=pos["latitude"], mode="markers",
-                marker={"size": 4, "color": _ALERT, "opacity": 0.6},
+                marker={"size": 3, "color": _PURPLE, "opacity": 0.35},
                 name="warming contrail (baseline)", hoverinfo="skip",
             )
         )
@@ -157,7 +208,7 @@ def _map(r: RunResult) -> go.Figure | None:
                 lat += list(f["latitude"]) + [None]
             fig.add_trace(
                 go.Scattergeo(
-                    lon=lon, lat=lat, mode="lines", line={"width": 1.6, "color": OFFSET_COLOURS.get(int(offset), "#444")},
+                    lon=lon, lat=lat, mode="lines", line={"width": 1.8, "color": OFFSET_COLOURS.get(int(offset), _NAVY_SOFT)},
                     name=f"rerouted {int(offset):+,} ft ({len(grp)})", hoverinfo="name",
                 )
             )
@@ -165,16 +216,18 @@ def _map(r: RunResult) -> go.Figure | None:
         return None
     lon_all, lat_all = traffic["longitude"], traffic["latitude"]
     fig.update_geos(
-        projection_type="mercator", showcountries=True, countrycolor="#c9d1d9",
-        showland=True, landcolor="#f3f4f1", showocean=True, oceancolor="#eaf1f6",
+        projection_type="mercator", showcountries=True, countrycolor="#D5DFE7",
+        showland=True, landcolor="#F4F7F9", showocean=True, oceancolor="#FFFFFF",
         lonaxis_range=[lon_all.min() - 2, lon_all.max() + 2],
         lataxis_range=[lat_all.min() - 2, lat_all.max() + 2],
         resolution=50,
     )
     fig.update_layout(
         height=560, margin={"l": 0, "r": 0, "t": 10, "b": 0},
-        legend={"orientation": "h", "y": -0.02}, paper_bgcolor="rgba(0,0,0,0)",
+        legend={"orientation": "h", "y": -0.02},
     )
+    fig.update_geos(coastlinecolor="#D5DFE7", framecolor=_GRID)
+    _style_fig(fig)
     return fig
 
 
@@ -186,15 +239,15 @@ def _offset_histogram(r: RunResult) -> go.Figure | None:
     fig = go.Figure(
         go.Bar(
             x=[f"{o:+,} ft" for o in counts.index], y=counts.values,
-            marker_color=[OFFSET_COLOURS.get(int(o), "#444") for o in counts.index],
+            marker_color=[OFFSET_COLOURS.get(int(o), _NAVY_SOFT) for o in counts.index],
         )
     )
     fig.update_layout(
         height=300, margin={"l": 50, "r": 10, "t": 10, "b": 40},
         yaxis_title="flights", xaxis_title="chosen cruise level change",
-        plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)",
     )
-    fig.update_yaxes(gridcolor="#e3e7eb", dtick=1 if counts.max() < 8 else None)
+    fig.update_yaxes(dtick=1 if counts.max() < 8 else None)
+    _style_fig(fig)
     return fig
 
 
@@ -235,13 +288,15 @@ def _sector_chart(r: RunResult, top: pd.DataFrame) -> go.Figure | None:
                                  line={"color": _AVOID}, name="with avoidance", legendgroup="a",
                                  showlegend=k == 1), row=k, col=1)
         fig.add_trace(go.Scatter(x=[hours[0], hours[-1]], y=[cap, cap], mode="lines",
-                                 line={"color": _ALERT, "dash": "dash"}, name="capacity",
+                                 line={"color": _PURPLE, "dash": "dash"}, name="capacity",
                                  legendgroup="c", showlegend=k == 1), row=k, col=1)
-    fig.update_yaxes(title_text="entries / h", gridcolor="#e3e7eb", rangemode="tozero")
+    fig.update_yaxes(title_text="entries / h", rangemode="tozero")
     fig.update_layout(
         height=190 * len(ids) + 80, margin={"l": 60, "r": 10, "t": 30, "b": 30},
-        plot_bgcolor="white", paper_bgcolor="rgba(0,0,0,0)", legend={"orientation": "h", "y": 1.08},
+        legend={"orientation": "h", "y": 1.08},
     )
+    _style_fig(fig)
+    fig.update_annotations(font={"family": _FONT, "color": _NAVY, "size": 12})
     return fig
 
 
@@ -326,35 +381,47 @@ def write_report(run_result: RunResult, path) -> Path:
             first = False
 
     body = f"""
-<h1>Contrail avoidance and sector load</h1>
 <p class="lead">Some flights leave long-lived contrails that trap heat. Flying a few thousand feet
 higher or lower while crossing a humid layer can avoid most of that warming, at the cost of a little
 extra fuel. But moving flights between levels also moves load between air traffic sectors. This
 report asks: if the flights with warming contrails change level, how much climate benefit is gained,
 and do any sectors become overloaded?</p>
+{report_text.toc()}
+<h2 id="key-figures">Key figures</h2>
 {_tiles(r)}
-<h2>Where flights were rerouted</h2>
+{report_text.how_it_works(r.summary)}
+<h2 id="results-map">Where flights were rerouted</h2>
 <p class="note">Lines: flights that change level, coloured by the chosen offset. Dots: baseline
 positions where a warming contrail formed.</p>
 {parts['map']}
-<h2>Chosen level changes</h2>
+<h2 class="y" id="results-offsets">Chosen level changes</h2>
 {parts['hist']}
-<h2>Hourly sector entries, most affected sectors</h2>
+<h2 id="results-sectors">Hourly sector entries, most affected sectors</h2>
 <p class="note">The four sectors with the largest added load, baseline against avoidance, with
 the capacity line.</p>
 {parts['sectors']}
-<h2>Top 10 sectors by added load</h2>
+<h2 class="p" id="results-top">Top 10 sectors by added load</h2>
 {_top_table(top)}
-<h2>Method and limits</h2>
-{_method(r)}
-<footer>Generated by atm-contrail-demo. Total run time {sum(r.timings.values()):.0f} s,
-sector backend: {html.escape(r.summary['backend'])}.</footer>
+<h2 class="y" id="method">Method and limits</h2>
+<div class="method">{_method(r)}</div>
+<p class="note">Details: <a href="#appendix-a">appendices A to I</a>.</p>
+{report_text.appendices(r.summary)}
+"""
+    footer = f"""<footer><div class="bar"></div>
+<div>Built by <a href="{_REPO_URL}">Improba</a> &middot; <a href="{_REPO_URL}">github.com/Improba/atm-contrail-demo</a></div>
+<div class="meta">Total run time {sum(r.timings.values()):.0f} s, sector backend: {html.escape(r.summary['backend'])}.</div>
+</footer>
 """
     doc = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         "<title>Contrail avoidance and sector load</title>"
-        f"<style>{CSS}</style></head><body><main>{body}</main></body></html>"
+        '<link rel="preconnect" href="https://fonts.googleapis.com">'
+        f'<link rel="stylesheet" href="{_FONT_URL}">'
+        f"<style>{CSS}{report_text.CSS}</style></head><body>"
+        f'<header class="top"><div class="logo">{_logo_svg()}</div>'
+        '<h1>Contrail avoidance and sector load</h1><div class="bar"></div></header>'
+        f"<main>{body}</main>{footer}</body></html>"
     )
     path.write_text(doc, encoding="utf-8")
     return path

@@ -120,3 +120,30 @@ def test_light_keeps_evening_departures_only():
     first = light.groupby("flight_id")["time"].min()
     assert 0 < light["flight_id"].nunique() < traffic["flight_id"].nunique()
     assert first.dt.hour.between(LIGHT_DEPARTURES[0], LIGHT_DEPARTURES[1] - 1).all()
+
+
+def test_report_sections_and_appendices(result):
+    from atm_contrail_demo.report_text import APPENDICES, SECTIONS
+
+    text = (result.out_dir / "report.html").read_text()
+    assert 'id="toc"' in text
+    for anchor, _ in SECTIONS + APPENDICES:
+        assert f'id="{anchor}"' in text, anchor
+        assert f'href="#{anchor}"' in text, anchor
+    assert [a for a, _ in APPENDICES] == [f"appendix-{c}" for c in "abcdefghi"]
+    assert text.count("<svg") >= 6  # logo + five diagrams
+    assert "How it works" in text and "Schmidt–Appleman" in text
+    # Every in-page link points to an existing anchor.
+    import re
+
+    ids = set(re.findall(r'id="([^"]+)"', text))
+    for target in re.findall(r'href="#([^"]+)"', text):
+        assert target in ids, target
+
+
+def test_report_text_without_rerouted_flights(traffic, tmp_path):
+    dry = traffic[traffic["altitude_ft"].isin([0.0, 25_000.0])]
+    run(SCENARIO, traffic=dry, weather="synthetic", out_dir=tmp_path, progress=False)
+    text = (tmp_path / "report.html").read_text()
+    assert 'id="how-it-works"' in text and 'id="appendix-i"' in text
+    assert "none was moved" in text

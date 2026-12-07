@@ -33,7 +33,8 @@ sector-hours rises by about a quarter. Contrail avoidance cannot be planned flig
 flight: it has to be assessed, and then regulated, **at network level**, with the same
 tools used today for capacity planning and flow management.
 
-The full interactive report (map of moved flights, sector charts, method) is in
+The full interactive report (map of moved flights, sector charts, a step-by-step
+explanation of the science, and technical appendices) is in
 [`results/2024-01-15/report.html`](results/2024-01-15/report.html): download it and
 open it in a browser.
 
@@ -127,7 +128,7 @@ analytic test atmosphere, no download), `--out DIR`.
 ### Tests
 
 ```bash
-pytest            # 62 tests, offline, about 5 seconds
+pytest            # 64 tests, offline, about 5 seconds
 pytest -m network # also checks a real ERA5 download
 ```
 

@@ -74,7 +74,8 @@ def default_humidity_scaling() -> HumidityScaling:
 
     ERA5 underestimates ice supersaturation in the upper troposphere. pycontrails
     corrects this by matching the ERA5 relative-humidity-over-ice distribution to
-    in-flight IAGOS measurements (Teoh et al., 2024). ARCO-ERA5 is interpolated from
+    in-flight IAGOS measurements (pycontrails ``HistogramMatching``; the papers by
+    Teoh et al. 2022/2024 use a related parametric correction). ARCO-ERA5 is interpolated from
     ERA5 *model* levels, hence ``level_type="model"``.
 
     Pass the result to ``Cocip(..., humidity_scaling=default_humidity_scaling())``.
