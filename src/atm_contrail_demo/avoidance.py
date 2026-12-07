@@ -331,7 +331,10 @@ def plan_avoidance(
     options: dict[float, dict[str, np.ndarray]] = {o: {} for o in offsets}
     positions = np.flatnonzero(cand_mask)
     fid_arr = cand["flight_id"].to_numpy()
-    starts = np.flatnonzero(np.r_[True, fid_arr[1:] != fid_arr[:-1]])
+    if len(fid_arr):
+        starts = np.flatnonzero(np.r_[True, fid_arr[1:] != fid_arr[:-1]])
+    else:  # no candidate: nothing to plan
+        starts = np.array([], dtype=int)
     ends = np.r_[starts[1:], len(fid_arr)]
     times_all = cand["time"].to_numpy()
     alt_all = cand["altitude_ft"].to_numpy(dtype=float)
