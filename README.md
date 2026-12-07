@@ -2,11 +2,14 @@
 
 **What happens to the air traffic network when flights move to avoid contrails?**
 
+This is a **demonstrator**: it runs on synthetic traffic and simplified sectors, and its
+figures are illustrative. They show the method, not operational values.
+
 Contrails, the condensation trails behind aircraft, are estimated to warm the climate
 about as much as aviation's CO₂, or more (Lee et al., 2021). Most of that warming
 comes from a small share of flights that cross ice-supersaturated air. Moving those
-flights a few thousand feet up or down is one of the cheapest climate measures available to aviation, and it is now
-being trialled in Europe and the United States.
+flights a few thousand feet up or down is one of the cheapest climate measures
+available to aviation, and it is now being trialled in Europe and the United States.
 
 Research so far optimises flights **one at a time**. This demo asks the next question,
 the one an air navigation network has to answer before deploying the idea: **if
@@ -22,25 +25,65 @@ FL250–FL410.
 | Flights forming persistent contrails | 730 | |
 | Flights whose contrails warm the climate | 504 | |
 | Flights moved (±2,000 or ±4,000 ft) | | **243** (8 % of traffic) |
-| Contrail energy forcing | +6.6 PJ (warming) | **−3.2 PJ** (slightly cooling) |
+| Warming contrail forcing | 11.9 PJ | **−9.3 PJ (−78 %)** |
 | Fuel burn | 6,478 t | +4.1 t (**+0.06 %**) |
-| Total climate impact, contrails + CO₂ (100-year) | 36.1 PJ | **26.3 PJ (−27 %)** |
-| Sector-hours over capacity | 55 | **70 (+27 %)**, 16 of them new |
+| Net climate impact, contrails + CO₂ | | **−27 %**, range −13 % to −67 % (depends on the climate metric: 100- vs 20-year horizon, contrail efficacy) |
+| Sector-hours over capacity | 55 | **70**, 16 of them new (3 to 50 new depending on capacity rule and sector size; most new overloads are in small, lightly loaded cells) |
 
-**Reading:** the climate benefit is large and almost free in fuel. But the moved
-flights pile into neighbouring flight levels and sectors, and the number of overloaded
-sector-hours rises by about a quarter. Contrail avoidance cannot be planned flight by
-flight: it has to be assessed, and then regulated, **at network level**, with the same
-tools used today for capacity planning and flow management.
+**Reading:** the direction of the effect is robust: a climate gain at a small fuel
+cost, with load shifted between flight levels and sectors. Its size is not: it depends
+on the real sectorisation and capacities, which this demonstrator does not have.
+Whatever the exact numbers, contrail avoidance cannot be planned flight by flight: it
+has to be assessed at network level, with the tools used today for capacity planning
+and flow management.
 
 The full interactive report (map of moved flights, sector charts, a step-by-step
 explanation of the science, and technical appendices) is in
 [`results/2024-01-15/report.html`](results/2024-01-15/report.html): download it and
-open it in a browser.
+open it in a browser. A PDF version, readable directly on GitHub, is in
+[`results/2024-01-15/report.pdf`](results/2024-01-15/report.pdf).
 
-> These figures come from a demonstrator with synthetic traffic and simplified sectors
-> (see [Limits](#limits)). They show the order of magnitude of the effect and the
-> method, not operational values.
+> These figures come from synthetic traffic and simplified sectors (see
+> [Limits](#limits)). Treat them as an illustration of the method.
+
+## How robust are these numbers?
+
+The report includes a sensitivity analysis. Climate metric cases: AGWP100 and AGWP20,
+and a contrail efficacy of 0.42 (Lee et al., 2021). Network cases: capacity rules
+P90×1.0, P95×1.1, P99×1.2 and a floor of 10 entries per hour, cell sizes of 1.0, 1.5
+and 2.0°, and layers of 2,000 and 4,000 ft. The ranges quoted above come from these
+cases.
+
+| Case | Flights moved | Extra fuel | Net climate change | Overloaded sector-hours | New | New, busy sectors (≥ 10/h) |
+|---|---:|---:|---:|---:|---:|---:|
+| **Main: AGWP100, efficacy 1** | 243 | +0.06 % | −27 % | 55 → 70 | 16 | 6 |
+| AGWP20, efficacy 1 | 252 | +0.08 % | −67 % | 55 → 68 | 14 | 6 |
+| AGWP100, efficacy 0.42 | 234 | +0.05 % | −13 % | 55 → 67 | 13 | 5 |
+| AGWP20, efficacy 0.42 | 248 | +0.07 % | −38 % | 55 → 70 | 16 | 6 |
+| Capacity P90 × 1.0 | | | | 291 → 331 | 50 | 14 |
+| Capacity P99 × 1.2 | | | | 0 → 3 | 3 | 0 |
+| Capacity P95 × 1.1, at least 10/h | | | | 26 → 33 | 7 | 7 |
+| Sectors 1° × 2,000 ft | | | | 139 → 174 | 37 | 1 |
+| Sectors 2° × 4,000 ft | | | | 53 → 59 | 7 | 0 |
+
+In every case, avoidance removes about 78 % of the warming contrail forcing for less
+than 0.1 % extra fuel, and the net climate effect is a reduction. New overloads appear
+in every network definition, but their number ranges from 3 to 50: the size of the
+network effect depends on real sectorisation and capacities, which this demonstrator
+does not have. The full table (14 cases) is in the report and in `sensitivity.csv`.
+
+## From demonstrator to network study
+
+A real study would add:
+
+- real flight plans, with wind;
+- real sectorisation, configurations and declared capacities;
+- both traffic samples (SO6 export provided) replayed in a full network simulation
+  with flow-management response: regulations, delays;
+- several days and seasons;
+- uncertainty ranges on the climate and the capacity results.
+
+This is the natural next step from the present demonstrator.
 
 ## How it works
 
@@ -98,9 +141,11 @@ open it in a browser.
 
 The pipeline is Python, the language of the atmospheric-science and data-science
 ecosystem (pycontrails, xarray, pandas). The sector-load kernel is C++17 exposed
-through pybind11, the way a compute-heavy component of an existing C++ simulation
-platform would be: it counts the 230,000 waypoints of the day in about 2 ms, around
-30 times faster than the NumPy reference implementation it is tested against.
+through pybind11. On the counting step itself it is about 30 times faster than the
+NumPy reference implementation it is tested against (230,000 waypoints in about 2 ms).
+The whole study, however, is dominated by the contrail model, so this speed-up does
+not change the total run time much. The point is to show how a compute kernel slots
+into a C++ simulation platform.
 
 ## Run it
 
@@ -128,7 +173,7 @@ analytic test atmosphere, no download), `--out DIR`.
 ### Tests
 
 ```bash
-pytest            # 64 tests, offline, about 5 seconds
+pytest            # 73 tests, offline, about 5 seconds
 pytest -m network # also checks a real ERA5 download
 ```
 
@@ -171,7 +216,6 @@ end-to-end pipeline. The plan they follow is in [`docs/PLAN.md`](docs/PLAN.md).
 
 ## About
 
-Built by [Improba](https://github.com/Improba), with Claude as an AI pair-programmer:
-from the first commit to these results, the demonstrator took one afternoon.
+Built by [Improba](https://github.com/Improba), with Claude as an AI pair-programmer.
 
 Licensed under the Apache License 2.0, see [LICENSE](LICENSE).

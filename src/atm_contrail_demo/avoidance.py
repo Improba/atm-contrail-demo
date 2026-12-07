@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import numpy as np
@@ -104,6 +104,15 @@ SECONDS_PER_YEAR = 365.25 * 24 * 3600.0
 #: The constant is a parameter of :func:`plan_avoidance`, so these choices can be
 #: changed without touching the code.
 CO2_EF_J_PER_KG_CO2 = AGWP100_CO2_W_M2_YR_PER_KG * EARTH_SURFACE_M2 * SECONDS_PER_YEAR
+
+#: AGWP of CO2 over 20 years, IPCC AR6 WG1 Table 7.SM.7 (0.0243 pW m-2 yr kg-1).
+AGWP20_CO2_W_M2_YR_PER_KG = 2.43e-14
+#: Energy-forcing equivalent of 1 kg of CO2 over a 20-year horizon (~3.9e8 J/kg).
+CO2_EF20_J_PER_KG_CO2 = AGWP20_CO2_W_M2_YR_PER_KG * EARTH_SURFACE_M2 * SECONDS_PER_YEAR
+#: Efficacy of contrail cirrus (ratio of effective to plain radiative forcing,
+#: Lee et al., 2021). Passed as ``efficacy`` to :func:`plan_avoidance`, it scales the
+#: contrail term of the climate cost.
+CONTRAIL_EFFICACY_LEE2021 = 0.42
 
 # ---------------------------------------------------------------------------
 # Aircraft and procedure limits
@@ -164,6 +173,10 @@ class AvoidanceResult:
     traj: pd.DataFrame
     decisions: pd.DataFrame
     summary: dict
+    #: Per-flight result of every evaluated option, by offset (feet). Pass it back as
+    #: ``option_results`` to :func:`plan_avoidance` to change the decision rule
+    #: (climate metric, efficacy) without running the contrail model again.
+    option_results: dict[float, pd.DataFrame] = field(default_factory=dict)
 
 
 DECISION_COLUMNS = [
@@ -254,7 +267,7 @@ def _per_flight(result: ContrailResultLike) -> pd.DataFrame:
 def plan_avoidance(
     traj: pd.DataFrame,
     baseline: ContrailResultLike,
-    evaluator: Evaluator,
+    evaluator: Evaluator | None,
     *,
     offsets_ft: Sequence[float] = DEFAULT_OFFSETS_FT,
     ef_threshold_J: float = 0.0,
@@ -264,6 +277,8 @@ def plan_avoidance(
     climb_rate_fpm: float = 1000.0,
     descent_rate_fpm: float = 1500.0,
     margin_min: float = 5.0,
+    efficacy: float = 1.0,
+    option_results: dict[float, pd.DataFrame] | None = None,
 ) -> AvoidanceResult:
     """Choose, for each warming-contrail flight, the best cruise level offset.
 
@@ -289,6 +304,15 @@ def plan_avoidance(
         Vertical rates of the level changes (ft/min).
     margin_min
         Minutes added on each side of the contrail-forming segment.
+    efficacy
+        Weight of the contrail EF in the climate cost (1 = plain EF; 0.42 = contrail
+        cirrus efficacy of Lee et al., 2021). Candidates are still selected on the
+        plain EF.
+    option_results
+        Per-flight results of the options from an earlier call with the same
+        ``traj``, ``baseline`` and option parameters
+        (:attr:`AvoidanceResult.option_results`). Offsets found there are not
+        evaluated again; ``evaluator`` may then be None.
 
     Returns
     -------
@@ -297,8 +321,11 @@ def plan_avoidance(
         (rerouted / all flights), ``contrail_ef_before_J, contrail_ef_after_J,
         contrail_ef_reduction_J, contrail_ef_reduction_pct, fuel_before_kg,
         fuel_after_kg, extra_fuel_kg, extra_fuel_pct, net_before_J, net_after_J,
-        net_change_J`` (totals over all flights; net = contrail EF + CO2
-        equivalent, in J) and the ``co2_ef_J_per_kg_co2`` used.
+        net_change_J, net_change_pct`` (totals over all flights; net = efficacy x
+        contrail EF + CO2 equivalent, in J), ``warming_ef_before_J,
+        warming_ef_after_J, warming_ef_removed_J`` (sum of the positive per-flight
+        contrail EF only, before efficacy) and the ``co2_ef_J_per_kg_co2`` and
+        ``efficacy`` used.
     """
     ceilings = {**MAX_FL_BY_TYPE, **(max_fl_by_type or {})}
     offsets = [float(o) for o in offsets_ft if o != 0]
@@ -311,7 +338,7 @@ def plan_avoidance(
             )
 
     base_pf = _per_flight(baseline)
-    net = lambda pf: pf["contrail_ef_J"] + co2_ef_J_per_kg_co2 * pf["co2_kg"]  # noqa: E731
+    net = lambda pf: efficacy * pf["contrail_ef_J"] + co2_ef_J_per_kg_co2 * pf["co2_kg"]  # noqa: E731
     base_net = net(base_pf)
 
     candidates = base_pf.index[base_pf["contrail_ef_J"] > ef_threshold_J]
@@ -362,6 +389,11 @@ def plan_avoidance(
     for o in offsets:
         if not options[o]:
             continue
+        if option_results is not None and o in option_results:
+            option_pf[o] = option_results[o]
+            continue
+        if evaluator is None:
+            raise ValueError(f"no evaluator and no cached result for offset {o:+.0f} ft")
         fids = list(options[o])
         idx = np.concatenate([rows[f] for f in fids])
         table = traj.iloc[idx].copy()
@@ -372,6 +404,7 @@ def plan_avoidance(
     out_alt = traj["altitude_ft"].to_numpy(dtype=float, copy=True)
     changed = False
     records = []
+    option_net = {o: net(pf) for o, pf in option_pf.items()}
     for fid in candidates:
         b = base_pf.loc[fid]
         best_o, best = 0.0, b
@@ -379,7 +412,7 @@ def plan_avoidance(
         for o, pf in option_pf.items():
             if fid not in options[o] or fid not in pf.index:
                 continue
-            n = net(pf.loc[[fid]]).iloc[0]
+            n = option_net[o].loc[fid]
             if n < best_net:
                 best_o, best, best_net = o, pf.loc[fid], n
         if best_o != 0:
@@ -408,12 +441,18 @@ def plan_avoidance(
     if changed:
         out["altitude_ft"] = out_alt.astype(traj["altitude_ft"].dtype)
 
-    summary = _summary(base_pf, base_net, decisions, co2_ef_J_per_kg_co2)
-    return AvoidanceResult(traj=out, decisions=decisions, summary=summary)
+    summary = _summary(base_pf, base_net, decisions, co2_ef_J_per_kg_co2, efficacy)
+    return AvoidanceResult(
+        traj=out, decisions=decisions, summary=summary, option_results=option_pf
+    )
 
 
 def _summary(
-    base_pf: pd.DataFrame, base_net: pd.Series, decisions: pd.DataFrame, k_co2: float
+    base_pf: pd.DataFrame,
+    base_net: pd.Series,
+    decisions: pd.DataFrame,
+    k_co2: float,
+    efficacy: float = 1.0,
 ) -> dict:
     """Network totals before and after avoidance (over all flights of the baseline)."""
     ef0 = float(base_pf["contrail_ef_J"].sum())
@@ -422,6 +461,10 @@ def _summary(
     d_ef = float((decisions["ef_after_J"] - decisions["ef_before_J"]).sum())
     d_fuel = float((decisions["fuel_after_kg"] - decisions["fuel_before_kg"]).sum())
     d_net = float((decisions["net_after"] - decisions["net_before"]).sum())
+    warm0 = float(base_pf["contrail_ef_J"].clip(lower=0).sum())
+    d_warm = float(
+        decisions["ef_after_J"].clip(lower=0).sum() - decisions["ef_before_J"].clip(lower=0).sum()
+    )
     n_flights = int(len(base_pf))
     n_rerouted = int((decisions["chosen_offset_ft"] != 0).sum())
     pct = lambda x, ref: 100.0 * x / ref if ref else 0.0  # noqa: E731
@@ -441,5 +484,10 @@ def _summary(
         "net_before_J": net0,
         "net_after_J": net0 + d_net,
         "net_change_J": d_net,
+        "net_change_pct": pct(d_net, net0),
+        "warming_ef_before_J": warm0,
+        "warming_ef_after_J": warm0 + d_warm,
+        "warming_ef_removed_J": -d_warm,
         "co2_ef_J_per_kg_co2": k_co2,
+        "efficacy": efficacy,
     }

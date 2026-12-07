@@ -189,6 +189,7 @@ def run(
         "so6_baseline": out / "baseline.so6",
         "so6_avoidance": out / "avoidance.so6",
         "report": out / "report.html",
+        "sensitivity": out / "sensitivity.csv",
     }
     avoid.decisions.to_csv(files["decisions"], index=False)
     comparison.table.to_csv(files["sector_comparison"], index=False)
@@ -214,6 +215,17 @@ def run(
         out_dir=out,
         files=files,
     )
+
+    # 7. Sensitivity: other climate metrics, capacity rules and sector geometries,
+    # reusing the option evaluations of step 4 (no new contrail model run).
+    from .sensitivity import run_sensitivity, summarise
+
+    sens = run_sensitivity(
+        result, evaluator=lambda t: contrails.evaluate(t, met, rad, max_age=max_age)
+    )
+    sens.to_csv(files["sensitivity"], index=False)
+    summary["sensitivity"] = summarise(sens)
+    tic = _step(timings, "sensitivity", tic, progress)
 
     from .report import write_report  # local import: report imports this module's types
 

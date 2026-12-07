@@ -71,7 +71,7 @@ def test_some_flight_is_rerouted(result):
 
 def test_output_files(result):
     for name in ("summary.json", "decisions.csv", "sector_comparison.csv",
-                 "baseline.so6", "avoidance.so6", "report.html"):
+                 "baseline.so6", "avoidance.so6", "report.html", "sensitivity.csv"):
         assert (result.out_dir / name).stat().st_size > 0
 
 
@@ -86,6 +86,11 @@ def test_summary_keys(result):
         assert step in s["timings_s"]
     assert "newly_overloaded" in s["sectors"]
     assert "n_rerouted" in s["avoidance"]
+    assert "warming_ef_removed_J" in s["avoidance"]
+    sens = s["sensitivity"]
+    assert len(sens["cases"]) == 14
+    assert sens["ranges"]["n_rerouted"][0] <= s["avoidance"]["n_rerouted"] <= sens["ranges"]["n_rerouted"][1]
+    assert "sensitivity" in s["timings_s"]
 
 
 def test_report_contains_key_figures(result):
@@ -95,6 +100,12 @@ def test_report_contains_key_figures(result):
                 "kpi-newly-overloaded"):
         assert f'id="{tid}"' in text
     assert "Method and limits" in text
+    assert 'id="robustness"' in text and "How robust are these numbers?" in text
+    assert "figures are illustrative, the method is the point" in text
+    assert "warming contrail forcing removed" in text
+    assert "What a real network study would add" in text
+    # The robustness section comes right after the key figures.
+    assert text.index('id="key-figures"') < text.index('id="robustness"') < text.index('id="how-it-works"')
 
 
 def test_report_without_rerouted_flights(traffic, tmp_path):
@@ -147,3 +158,4 @@ def test_report_text_without_rerouted_flights(traffic, tmp_path):
     text = (tmp_path / "report.html").read_text()
     assert 'id="how-it-works"' in text and 'id="appendix-i"' in text
     assert "none was moved" in text
+    assert 'id="robustness"' in text and "no flight is moved under any" in text

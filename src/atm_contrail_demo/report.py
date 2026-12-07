@@ -122,12 +122,39 @@ def _fig_html(fig: go.Figure, first: bool) -> str:
     )
 
 
+def _fmt_energy_abs(joules: float) -> str:
+    return _fmt_energy(abs(joules)).lstrip("+-")
+
+
 def _tiles(r: RunResult) -> str:
     s = r.summary
     a = s["avoidance"]
     sec = s["sectors"]
+    rg = report_text.sens_ranges(s)
+    fr = report_text.fmt_range
     net = a["net_change_J"]
-    net_word = "net cooling" if net < 0 else ("net warming" if net > 0 else "no change")
+    net_pct = a.get("net_change_pct", 100 * net / a["net_before_J"] if a["net_before_J"] else 0.0)
+    warm0 = a.get("warming_ef_before_J", 0.0)
+    warm_removed = a.get("warming_ef_removed_J", 0.0)
+    warm_pct = 100 * warm_removed / warm0 if warm0 else 0.0
+    rerouted_sub = f'{100 * a["share_rerouted"]:.1f}% of all flights'
+    fuel_sub = f'{a["extra_fuel_kg"]:+,.0f} kg'
+    if rg:
+        net_tile = ("kpi-net", "net climate change, contrails + CO2, across climate metrics",
+                    fr(*rg["net_change_pct"], "{:+.0f}", "%"),
+                    f"main case (100-year CO2, no efficacy): {net_pct:+.0f}%, {_fmt_energy(net)}")
+        new_tile = ("kpi-newly-overloaded", "newly overloaded sector-hours, across capacity rules",
+                    fr(*rg["newly_overloaded_capacity"]),
+                    f'main case {sec["newly_overloaded"]:,} ({sec["resolved_overloaded"]:,} resolved); '
+                    f'{fr(*rg["newly_overloaded_busy_network"])} in busy sectors')
+        rerouted_sub += f'; {fr(*rg["n_rerouted"])} across climate metrics'
+        fuel_sub += f'; {fr(*rg["extra_fuel_pct"], "{:+.2f}", "%")} across climate metrics'
+    else:
+        net_word = "net cooling" if net < 0 else ("net warming" if net > 0 else "no change")
+        net_tile = ("kpi-net", "net climate change", f"{net_pct:+.0f}%",
+                    f"{_fmt_energy(net)}, {net_word} (contrails + CO2)")
+        new_tile = ("kpi-newly-overloaded", "newly overloaded sector-hours",
+                    _fmt_int(sec["newly_overloaded"]), f'{sec["resolved_overloaded"]:,} resolved')
     tiles = [
         _tile("kpi-flights", "flights simulated", _fmt_int(s["n_flights"])),
         _tile(
@@ -136,21 +163,16 @@ def _tiles(r: RunResult) -> str:
             _fmt_int(s["contrails"]["n_flights_warming"]),
             f'{s["contrails"]["n_flights_forming_contrails"]:,} form persistent contrails',
         ),
-        _tile(
-            "kpi-rerouted",
-            "flights rerouted (level change)",
-            _fmt_int(a["n_rerouted"]),
-            f'{100 * a["share_rerouted"]:.1f}% of all flights',
-        ),
+        _tile("kpi-rerouted", "flights rerouted (level change)", _fmt_int(a["n_rerouted"]), rerouted_sub),
         _tile(
             "kpi-ef-reduction",
-            "net contrail energy forcing, before → after",
-            f'{_fmt_energy(a["contrail_ef_before_J"])} → {_fmt_energy(a["contrail_ef_after_J"])}',
-            "negative means the remaining contrails cool on balance",
+            "warming contrail forcing removed",
+            _fmt_energy_abs(warm_removed),
+            f"{warm_pct:.0f}% of the {_fmt_energy_abs(warm0)} from warming contrails (main case)",
             "y",
         ),
-        _tile("kpi-fuel", "extra fuel", f'{a["extra_fuel_pct"]:+.2f}%', f'{a["extra_fuel_kg"]:+,.0f} kg', "y"),
-        _tile("kpi-net", "net climate effect", _fmt_energy(net), f"{net_word} (contrails + CO2)", "y"),
+        _tile("kpi-fuel", "extra fuel", f'{a["extra_fuel_pct"]:+.2f}%', fuel_sub, "y"),
+        _tile(*net_tile, "y"),
         _tile(
             "kpi-overload-baseline",
             "overloaded sector-hours, baseline",
@@ -163,13 +185,7 @@ def _tiles(r: RunResult) -> str:
             _fmt_int(sec["n_overloaded_sector_hours_scenario"]),
             accent="p",
         ),
-        _tile(
-            "kpi-newly-overloaded",
-            "newly overloaded sector-hours",
-            _fmt_int(sec["newly_overloaded"]),
-            f'{sec["resolved_overloaded"]:,} resolved',
-            "p",
-        ),
+        _tile(*new_tile, "p"),
     ]
     return '<div class="tiles">' + "".join(tiles) + "</div>"
 
@@ -352,11 +368,11 @@ sectorisation. Load is the number of sector entries per hour. Capacity is the ba
 is overloaded when entries exceed capacity. Traffic outside the grid is not counted.</li>
 </ul>
 <p class="note"><b>Limits.</b> Contrail forcing is uncertain by a factor of two or more (humidity
-fields, soot). No efficacy factor is applied to contrails, and the CO2 equivalence depends on the
-time horizon. Capacities are derived from the baseline, so they say where load grows, not where
+fields, soot). The main case applies no efficacy factor to contrails, and the CO2 equivalence depends
+on the time horizon: the <a href="#robustness">robustness check</a> shows the other choices. Capacities are derived from the baseline, so they say where load grows, not where
 real controllers would refuse it. Flights are not re-sequenced and no air traffic control
-constraint is applied to the level changes. This is a demonstration of the method, not a
-forecast.</p>
+constraint is applied to the level changes. Traffic is synthetic and sectors are simplified: the
+figures are illustrative, the method is the point.</p>
 """
 
 
@@ -381,14 +397,19 @@ def write_report(run_result: RunResult, path) -> Path:
             first = False
 
     body = f"""
+<p class="sub"><b>A demonstrator with synthetic traffic and simplified sectors: figures are
+illustrative, the method is the point.</b></p>
 <p class="lead">Some flights leave long-lived contrails that trap heat. Flying a few thousand feet
 higher or lower while crossing a humid layer can avoid most of that warming, at the cost of a little
 extra fuel. But moving flights between levels also moves load between air traffic sectors. This
 report asks: if the flights with warming contrails change level, how much climate benefit is gained,
-and do any sectors become overloaded?</p>
+and do any sectors become overloaded? It uses one simulated day of synthetic traffic on a regular
+sector grid, so the figures are illustrative; the ranges show how much they move with the main
+modelling choices.</p>
 {report_text.toc()}
 <h2 id="key-figures">Key figures</h2>
 {_tiles(r)}
+{report_text.robustness(r.summary)}
 {report_text.how_it_works(r.summary)}
 <h2 id="results-map">Where flights were rerouted</h2>
 <p class="note">Lines: flights that change level, coloured by the chosen offset. Dots: baseline

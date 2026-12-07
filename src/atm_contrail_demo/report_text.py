@@ -17,8 +17,10 @@ import html
 import math
 
 from .avoidance import (
+    AGWP20_CO2_W_M2_YR_PER_KG,
     AGWP100_CO2_W_M2_YR_PER_KG,
     CO2_EF_J_PER_KG_CO2,
+    CONTRAIL_EFFICACY_LEE2021,
     EARTH_SURFACE_M2,
     MAX_FL_BY_TYPE,
     SECONDS_PER_YEAR,
@@ -29,14 +31,13 @@ NAVY, CYAN, YELLOW, PURPLE = "#203D52", "#3ECFD9", "#FFCC49", "#B077DD"
 MUTED, SOFT, LINE, PANEL = "#5A7386", "#8FA3B5", "#E3EAF0", "#F4F7F9"
 CYAN_PALE, PURPLE_PALE, YELLOW_PALE = "#E2F7F9", "#F1E7FA", "#FFF5DB"
 
-#: AGWP of CO2 over 20 years, IPCC AR6 WG1 Table 7.SM.7 (W m-2 yr per kg).
-AGWP20_CO2_W_M2_YR_PER_KG = 2.43e-14
 #: Ratio of effective to plain radiative forcing of contrail cirrus (Lee et al., 2021).
-CONTRAIL_ERF_RF_RATIO = 0.42
+CONTRAIL_ERF_RF_RATIO = CONTRAIL_EFFICACY_LEE2021
 
 #: Anchors of the table of contents, in page order: (id, title, is_appendix).
 SECTIONS: list[tuple[str, str]] = [
     ("key-figures", "Key figures"),
+    ("robustness", "How robust are these numbers?"),
     ("how-it-works", "How it works"),
     ("results-map", "Where flights were moved"),
     ("results-offsets", "Chosen level changes"),
@@ -96,6 +97,14 @@ table.plain td,table.plain th{text-align:left}
 ol.refs li{margin-bottom:10px}
 .appendix-title{font-size:1.5rem;margin:72px 0 0;color:var(--ink);font-weight:400}
 .appendix-title+section.appendix{border-top:0;margin-top:0}
+p.sub{font-size:1rem;color:var(--muted);margin:0 0 16px;max-width:820px}
+p.sub b{color:var(--ink);font-weight:400;border-bottom:2px solid var(--yellow)}
+table.sens{max-width:1040px;margin:8px 0 18px}
+table.sens th:nth-child(n+2),table.sens td:nth-child(n+2){text-align:right}
+table.sens tr.grp td{background:#fff;color:var(--muted);font-size:.78rem;letter-spacing:.05em;
+ text-transform:uppercase;padding-top:18px;border-bottom:1px solid var(--line)}
+table.sens tr.main td{color:var(--ink);font-weight:700}
+table.sens td.na{color:var(--soft)}
 """
 
 
@@ -445,7 +454,137 @@ def _figures(s: dict) -> dict:
         "n_sectors": sec["n_sectors"],
         "length_km": c.get("total_length_km", 0.0),
         "k": k,
+        "warm0": a.get("warming_ef_before_J", 0.0),
+        "warm_removed": a.get("warming_ef_removed_J", 0.0),
+        "warm_pct": (100 * a.get("warming_ef_removed_J", 0.0) / a["warming_ef_before_J"]
+                     if a.get("warming_ef_before_J") else 0.0),
     }
+
+
+def sens_ranges(s: dict) -> dict | None:
+    """Ranges of the sensitivity cases (see :mod:`.sensitivity`), or None if absent."""
+    sens = s.get("sensitivity")
+    return sens["ranges"] if sens else None
+
+
+def fmt_range(lo: float, hi: float, fmt: str = "{:,.0f}", unit: str = "") -> str:
+    """'lo to hi unit', or a single value when both ends round the same."""
+    a, b = fmt.format(lo), fmt.format(hi)
+    return f"{a}{unit}" if a == b else f"{a} to {b}{unit}"
+
+
+def _pj_abs(joules: float) -> str:
+    return _pj(abs(joules))
+
+
+# ---------------------------------------------------------------------------
+# Robustness
+# ---------------------------------------------------------------------------
+
+
+def robustness(s: dict) -> str:
+    """Section "How robust are these numbers?": sensitivity table and reading."""
+    head = '<h2 class="y" id="robustness">How robust are these numbers?</h2>'
+    sens = s.get("sensitivity")
+    if not sens:
+        return head + '<div class="empty">No sensitivity analysis was run.</div>'
+    rg = sens["ranges"]
+    cases = sens["cases"]
+    f = _figures(s)
+    busy = sens.get("busy_capacity", 10)
+
+    def cell(v, fmt) -> str:
+        if v is None or (isinstance(v, float) and math.isnan(v)):
+            return '<td class="na">as main</td>'
+        return f"<td>{fmt(v)}</td>"
+
+    rows = []
+    group = None
+    for c in cases:
+        if c["group"] != group:
+            group = c["group"]
+            note = {
+                "climate metric": "climate metric: changes which flights are moved",
+                "capacity rule": "capacity rule: same moved flights, other capacities",
+                "sector geometry": "sector geometry: same moved flights, other sectors (P95 × 1.1)",
+            }.get(group, group)
+            rows.append(f'<tr class="grp"><td colspan="8">{html.escape(note)}</td></tr>')
+        cls = ' class="main"' if c["main"] else ""
+        rows.append(
+            f"<tr{cls}><td>{html.escape(c['label'])}</td>"
+            + cell(c["n_rerouted"], lambda v: f"{int(v):,}")
+            + cell(c["warming_ef_removed_J"], _pj)
+            + cell(c["extra_fuel_pct"], lambda v: f"{v:+.2f}%")
+            + cell(c["net_change_pct"], lambda v: f"{v:+.0f}%")
+            + f"<td>{int(c['overloaded_baseline']):,} → {int(c['overloaded_avoidance']):,}</td>"
+            + f"<td>{int(c['newly_overloaded']):,}</td><td>{int(c['newly_overloaded_busy']):,}</td></tr>"
+        )
+    table = (
+        '<table class="sens"><tr><th>Case</th><th>Flights moved</th>'
+        "<th>Warming contrail forcing removed</th><th>Extra fuel</th>"
+        "<th>Net climate change</th><th>Overloaded sector-hours, before → after</th>"
+        f"<th>Newly overloaded</th><th>… in busy sectors (≥ {busy}/h)</th></tr>"
+        + "".join(rows) + "</table>"
+    )
+
+    metric = [c for c in cases if c["group"] == "climate metric"]
+    network = [c for c in cases if c["group"] != "climate metric"]
+    if f["rerouted"] or any(c["n_rerouted"] for c in metric):
+        nets = [c["net_change_pct"] for c in metric]
+        all_down = all(v < 0 for v in nets)
+        fuel_max = max(c["extra_fuel_pct"] for c in metric)
+        removed = [c["warming_ef_removed_J"] for c in metric]
+        share = (fmt_range(100 * min(removed) / f["warm0"], 100 * max(removed) / f["warm0"], "{:.0f}", "%")
+                 if f["warm0"] else "")
+        p1 = (
+            f"<b>What changes with the climate metric.</b> The rule that decides whether a move is worth "
+            f"its extra CO₂ changes the number of flights moved ({fmt_range(*rg['n_rerouted'])}) and the "
+            f"net climate change of the day ({fmt_range(*rg['net_change_pct'], '{:+.0f}', '%')}). Counting CO₂ "
+            f"over 20 years instead of 100 makes avoidance more attractive; applying the contrail efficacy "
+            f"of 0.42 (<a href=\"#ref-lee\">Lee et al., 2021</a>) cuts the weight of contrails by more than half, so fewer "
+            f"moves pay off and the net gain shrinks."
+        )
+        p2 = (
+            f"<b>What stays.</b> In every metric case avoidance removes {share} of the warming contrail "
+            f"forcing for at most {fuel_max:+.2f}% fuel"
+            + (", and the net climate effect of the day is a reduction." if all_down else
+               ", but the net climate effect is not a reduction in every case.")
+        )
+    else:
+        p1 = ("<b>What changes with the climate metric.</b> In this run no flight is moved under any of the "
+              "four climate metrics, so the climate figures do not change.")
+        p2 = "<b>What stays.</b> With no flight moved, sector load is unchanged in every case."
+    new = [c["newly_overloaded"] for c in network]
+    new_busy = [c["newly_overloaded_busy"] for c in network]
+    if max(new, default=0) == 0:
+        p3 = ("<b>What changes with the network definition.</b> No sector-hour becomes newly overloaded "
+              "under any capacity rule or sector geometry tried.")
+        p4 = ""
+    else:
+        p3 = (
+            f"<b>What changes with the network definition.</b> The same moved flights give "
+            f"{fmt_range(*rg['newly_overloaded_capacity'])} newly overloaded sector-hours depending on the "
+            f"capacity rule, and {fmt_range(*rg['newly_overloaded_geometry'])} depending on the size of the "
+            f"sectors. Counted only in busy sectors (capacity of at least {busy} entries per hour, where an "
+            f"overload is not just one extra flight in a quiet cell), they are "
+            f"{fmt_range(*rg['newly_overloaded_busy_network'])}."
+        )
+        n_pos = sum(1 for v in new if v > 0)
+        p4 = (
+            f"<b>Reading.</b> Moving flights adds load and creates new overloads in {n_pos} of the "
+            f"{len(new)} network cases; how many is a matter of how sectors and capacities are defined, "
+            f"which only real sectorisation and declared capacities can settle"
+            + (f" (in busy sectors, {sum(1 for v in new_busy if v > 0)} of {len(new_busy)} cases show some)." if new_busy else ".")
+        )
+    paras = "".join(f"<p>{p}</p>" for p in (p1, p2, p3, p4) if p)
+    return f"""{head}
+<div class="prose"><p class="note">The figures above rest on choices: how CO₂ is weighed against
+contrails, how capacity is set, how large sectors are. Each row below changes one choice and keeps
+everything else; the main case is in bold. Climate figures use the same candidate flights and the
+same contrail model results, only the decision rule changes.</p></div>
+{table}
+<div class="prose">{paras}</div>
+"""
 
 
 def how_it_works(s: dict) -> str:
@@ -454,22 +593,39 @@ def how_it_works(s: dict) -> str:
     sc = s["scenario"]
     pct_forming = 100 * f["forming"] / f["n"] if f["n"] else 0.0
 
+    rg = sens_ranges(s)
     if f["rerouted"]:
         avoid_run = (
             f"In this run, {_n(f['rerouted'])} flights ({f['share']:.1f}% of the traffic) were moved. "
-            f"Their contrail energy forcing went from {_pj(f['ef0'], True)} to {_pj(f['ef1'], True)} "
-            f"for {f['dfuel_t']:+,.1f} t of fuel ({f['dfuel_pct']:+.2f}% of the day's fuel burn)."
+            f"They removed {_pj(f['warm_removed'])} of warming contrail forcing ({f['warm_pct']:.0f}% of the "
+            f"{_pj(f['warm0'])} of the day's warming contrails) for {f['dfuel_t']:+,.1f} t of fuel "
+            f"({f['dfuel_pct']:+.2f}% of the day's fuel burn)."
         )
+        if rg:
+            avoid_run += (
+                f" With the other climate metrics of the <a href=\"#robustness\">robustness check</a>, "
+                f"{fmt_range(*rg['n_rerouted'])} flights would be moved."
+            )
         net_run = (
-            f"For the whole day, the total climate cost (contrails + CO₂) goes from {_pj(f['net0'])} to "
-            f"{_pj(f['net1'])} ({f['net_pct']:+.0f}%). The extra fuel weighs "
-            f"{_pj(f['dco2_ef'])} in CO₂ terms: tiny next to the contrail forcing avoided."
+            f"For the whole day, the total climate cost (contrails + CO₂, 100-year horizon) goes from "
+            f"{_pj(f['net0'])} to {_pj(f['net1'])} ({f['net_pct']:+.0f}%)"
+            + (f"; across the four climate metrics tried, the change ranges from "
+               f"{fmt_range(*rg['net_change_pct'], '{:+.0f}', '%')}" if rg else "")
+            + f". The extra fuel weighs {_pj(f['dco2_ef'])} in CO₂ terms: small next to the contrail "
+            "forcing avoided."
         )
         network_run = (
             f"In this run the moved flights add {f['d_entries']:+,} sector entries in total, and the number "
             f"of overloaded sector-hours goes from {_n(f['ov0'])} to {_n(f['ov1'])}: {_n(f['new'])} are new and "
             f"{_n(f['resolved'])} disappeared."
         )
+        if rg:
+            network_run += (
+                f" That count depends on how capacity and sectors are defined: "
+                f"{fmt_range(*rg['newly_overloaded_network'])} newly overloaded sector-hours across the "
+                f"capacity rules and sector sizes tried, {fmt_range(*rg['newly_overloaded_busy_network'])} in "
+                f"busy sectors (<a href=\"#robustness\">robustness check</a>)."
+            )
     else:
         avoid_run = "In this run no flight had an option that lowered its total climate cost, so none was moved."
         net_run = "The total climate cost of the day is therefore unchanged."
@@ -561,7 +717,9 @@ the lowest total climate cost, or its original plan if nothing is better.</p>
          "the crossing avoids the persistent contrail, at the cost of a little extra fuel.")}
 <p>{avoid_run} Moving a contrail can also turn it from warming to cooling (for example a daytime
 contrail over a dark sea): the planner minimises the total climate cost and does not exclude these
-cooling options, which is why the day's contrail forcing can become negative after avoidance.</p>
+cooling options, which is why the day's net contrail forcing (warming minus cooling contrails, here
+{_pj(f['ef0'], True)} before and {_pj(f['ef1'], True)} after) can become negative after avoidance. The
+report therefore quotes the warming forcing removed, which does not depend on that offset.</p>
 
 <h3><span class="n">5</span>Why the network matters</h3>
 <p>Research on contrail avoidance has so far optimised flights one at a time. But a flight that
@@ -713,10 +871,12 @@ conservative choice for avoidance.</p>
 <h4>Efficacy</h4>
 <p>One watt per square metre of contrail forcing warms the surface less than one watt of CO₂
 forcing. <a href="#ref-lee">Lee et al. (2021)</a> use a ratio of effective to plain radiative
-forcing of {CONTRAIL_ERF_RF_RATIO} for contrail cirrus. No efficacy is applied in this demo; applying it would
-scale the contrail term (baseline {_pj(f['ef0'], True)} → {_pj(CONTRAIL_ERF_RF_RATIO * f['ef0'], True)}) and reduce
-the number of flights worth moving. Together with the factor-of-two uncertainty on contrail EF
-itself, this is why the metric is a parameter of the planner (<code>co2_ef_J_per_kg_co2</code>),
+forcing of {CONTRAIL_ERF_RF_RATIO} for contrail cirrus. No efficacy is applied in the main case; applying it
+scales the contrail term (baseline {_pj(f['ef0'], True)} → {_pj(CONTRAIL_ERF_RF_RATIO * f['ef0'], True)}) and
+reduces the number of flights worth moving. The <a href="#robustness">robustness check</a> reruns the
+decision with AGWP₂₀, with the efficacy, and with both together, reusing the same
+contrail model results. Together with the factor-of-two uncertainty on contrail EF
+itself, this is why the metric is a parameter of the planner (<code>co2_ef_J_per_kg_co2</code> and <code>efficacy</code>),
 not a hard-coded truth.</p>
 </div></section>
 """
@@ -895,7 +1055,10 @@ locally one hour at a time.</p>
 <h4>Outputs of a run</h4>
 <ul>
 <li><code>report.html</code>: this report, a single self-contained file.</li>
-<li><code>summary.json</code>: all key figures and step timings.</li>
+<li><code>summary.json</code>: all key figures, step timings and the sensitivity ranges.</li>
+<li><code>sensitivity.csv</code>: one row per sensitivity case (climate metric, capacity rule,
+sector geometry): flights moved, warming contrail forcing removed, extra fuel, net climate change,
+overloaded and newly overloaded sector-hours.</li>
 <li><code>decisions.csv</code>: one row per candidate flight: chosen offset, window, EF and fuel before
 and after, climate cost before and after.</li>
 <li><code>sector_comparison.csv</code>: one row per sector-hour: entries in both scenarios, capacity,
@@ -939,6 +1102,10 @@ model is called once per offset; summary figures add up; the CO₂ constant equa
 <tr><td>Sectors</td><td>Hand-built trajectories with known answers (enter, exit and re-enter; several
 flights; crossing an hour boundary; vertical limits; empty and unsorted input); C++ equals NumPy on
 random traffic; capacities; overload, newly overloaded and resolved sector-hours.</td></tr>
+<tr><td>Sensitivity</td><td>With a stub contrail model: the main metric case reproduces the main
+decision; the cached option results are reused without calling the model again; AGWP₂₀ moves at least
+as many flights and the efficacy at most as many; the warming forcing removed adds up; capacity rules
+are ordered as expected; the floor rule leaves no capacity below 10; every geometry is counted.</td></tr>
 <tr><td>SO6</td><td>Round trip across midnight; field formats; segment counts; thinning keeps the
 end points and level changes.</td></tr>
 <tr><td>Pipeline and report</td><td>End-to-end run on synthetic weather in seconds; at least one flight
@@ -953,8 +1120,18 @@ def _appendix_h(s: dict) -> str:
     return f"""
 <section class="appendix">{_app_header("H", "Limits and next steps")}
 <div class="prose">
-<p>This is a demonstrator: one day, one area, synthetic traffic. Its figures give the order of
-magnitude and show the method, not operational values. The natural next steps are:</p>
+<p>This is a demonstrator: one day, one area, synthetic traffic and simplified sectors. Its figures
+are illustrative; the method is the point.</p>
+<h4>What a real network study would add</h4>
+<p>The sector part of this demo uses a regular grid and capacities derived from the baseline itself,
+so it shows where load grows, not where a control room would actually say no; the robustness check
+shows that the number of new overloads moves with those choices. A real study would replay the same
+two traffic samples on the <b>real sectorisation</b> (the sector configurations opened hour by hour)
+with <b>declared capacities</b>; use <b>real flight plans</b> flown with the wind of the day instead of
+great circles in still air; model the <b>flow-management response</b> (delays, level capping,
+refused or traded avoidance requests) rather than counting overloads; and cover <b>several days and
+seasons</b>, since one winter day says little about how often the network effect bites.</p>
+<p>The natural next steps are:</p>
 <ul>
 <li><b>A real network model.</b> Replay the two SO6 traffic samples in a network simulation tool
 with real flight plans, the real sectorisation and sector configurations of the day, and declared
@@ -965,10 +1142,11 @@ optimised together, for example by giving priority to the flights with the large
 per unit of added load.</li>
 <li><b>Richer manoeuvres.</b> Lateral reroutes and combined lateral–vertical options, step climbs,
 speed changes, and the corresponding changes in timing.</li>
-<li><b>Uncertainty.</b> Contrail EF is uncertain by about a factor of two. Ensemble weather (the ten
-ERA5 ensemble members), CoCiP parameter uncertainty and the choice of climate metric (horizon,
-efficacy) should be propagated to give ranges and probabilities, and decisions made only where
-the benefit is robust.</li>
+<li><b>Uncertainty.</b> Contrail EF is uncertain by about a factor of two. The
+<a href="#robustness">robustness check</a> already varies the climate metric (horizon, efficacy), the
+capacity rule and the sector size; ensemble weather (the ten ERA5 ensemble members) and CoCiP
+parameter uncertainty should be propagated too, to give ranges and probabilities, and decisions made
+only where the benefit is robust.</li>
 <li><b>Forecast instead of reanalysis.</b> Operational use needs forecast weather and a check, after the
 fact, against satellite contrail observations.</li>
 <li><b>Scale.</b> More days and seasons, the full European area and traffic, to see how often the

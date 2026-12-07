@@ -46,7 +46,12 @@
     "net_before_J": 3.613222840084361e+16,
     "net_after_J": 2.6331956766366944e+16,
     "net_change_J": -9800271634476666.0,
-    "co2_ef_J_per_kg_co2": 1440729092.52
+    "net_change_pct": -27.123352387111144,
+    "warming_ef_before_J": 1.1919887216581076e+16,
+    "warming_ef_after_J": 2661701475809536.0,
+    "warming_ef_removed_J": 9258185740771540.0,
+    "co2_ef_J_per_kg_co2": 1440729092.52,
+    "efficacy": 1.0
   },
   "sectors": {
     "n_overloaded_sector_hours_baseline": 55,
@@ -62,12 +67,256 @@
     "n_sector_hours": 5409
   },
   "timings_s": {
-    "traffic": 0.189,
-    "weather": 1.576,
-    "contrails_baseline": 7.166,
-    "avoidance": 5.547,
-    "sectors": 0.035,
-    "exports": 14.357,
+    "traffic": 0.19,
+    "weather": 1.658,
+    "contrails_baseline": 7.871,
+    "avoidance": 4.888,
+    "sectors": 0.032,
+    "exports": 15.711,
+    "sensitivity": 3.198,
     "report": 0.229
+  },
+  "sensitivity": {
+    "ranges": {
+      "n_rerouted": [
+        234.0,
+        252.0
+      ],
+      "warming_ef_removed_J": [
+        9252645935090850.0,
+        9261031104987008.0
+      ],
+      "extra_fuel_pct": [
+        0.05016066481019232,
+        0.08156992511655128
+      ],
+      "net_change_pct": [
+        -67.01325966736275,
+        -12.72193263418033
+      ],
+      "newly_overloaded_metric": [
+        13.0,
+        16.0
+      ],
+      "newly_overloaded_capacity": [
+        3.0,
+        50.0
+      ],
+      "newly_overloaded_geometry": [
+        7.0,
+        37.0
+      ],
+      "newly_overloaded_network": [
+        3.0,
+        50.0
+      ],
+      "newly_overloaded_busy_network": [
+        0.0,
+        14.0
+      ],
+      "newly_overloaded_busy_all": [
+        0.0,
+        14.0
+      ]
+    },
+    "busy_capacity": 10,
+    "cases": [
+      {
+        "group": "climate metric",
+        "case": "agwp100",
+        "label": "AGWP100, efficacy 1 (main)",
+        "main": true,
+        "n_rerouted": 243.0,
+        "warming_ef_removed_J": 9258185740771540.0,
+        "extra_fuel_pct": 0.06338477546374989,
+        "net_change_pct": -27.123352387111144,
+        "overloaded_baseline": 55,
+        "overloaded_avoidance": 70,
+        "newly_overloaded": 16,
+        "newly_overloaded_busy": 6
+      },
+      {
+        "group": "climate metric",
+        "case": "agwp20",
+        "label": "AGWP20, efficacy 1",
+        "main": false,
+        "n_rerouted": 252.0,
+        "warming_ef_removed_J": 9261031104987008.0,
+        "extra_fuel_pct": 0.08156992511655128,
+        "net_change_pct": -67.01325966736275,
+        "overloaded_baseline": 55,
+        "overloaded_avoidance": 68,
+        "newly_overloaded": 14,
+        "newly_overloaded_busy": 6
+      },
+      {
+        "group": "climate metric",
+        "case": "agwp100_efficacy",
+        "label": "AGWP100, efficacy 0.42",
+        "main": false,
+        "n_rerouted": 234.0,
+        "warming_ef_removed_J": 9252645935090850.0,
+        "extra_fuel_pct": 0.05016066481019232,
+        "net_change_pct": -12.72193263418033,
+        "overloaded_baseline": 55,
+        "overloaded_avoidance": 67,
+        "newly_overloaded": 13,
+        "newly_overloaded_busy": 5
+      },
+      {
+        "group": "climate metric",
+        "case": "agwp20_efficacy",
+        "label": "AGWP20, efficacy 0.42",
+        "main": false,
+        "n_rerouted": 248.0,
+        "warming_ef_removed_J": 9259897575902822.0,
+        "extra_fuel_pct": 0.07187586780910271,
+        "net_change_pct": -38.15233598934567,
+        "overloaded_baseline": 55,
+        "overloaded_avoidance": 70,
+        "newly_overloaded": 16,
+        "newly_overloaded_busy": 6
+      },
+      {
+        "group": "capacity rule",
+        "case": "p90x1.0",
+        "label": "P90 \u00d7 1.0",
+        "main": false,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 291,
+        "overloaded_avoidance": 331,
+        "newly_overloaded": 50,
+        "newly_overloaded_busy": 14
+      },
+      {
+        "group": "capacity rule",
+        "case": "p95x1.1",
+        "label": "P95 \u00d7 1.1 (main)",
+        "main": true,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 55,
+        "overloaded_avoidance": 70,
+        "newly_overloaded": 16,
+        "newly_overloaded_busy": 6
+      },
+      {
+        "group": "capacity rule",
+        "case": "p99x1.2",
+        "label": "P99 \u00d7 1.2",
+        "main": false,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 0,
+        "overloaded_avoidance": 3,
+        "newly_overloaded": 3,
+        "newly_overloaded_busy": 0
+      },
+      {
+        "group": "capacity rule",
+        "case": "p95x1.1_floor10",
+        "label": "P95 \u00d7 1.1, at least 10/h",
+        "main": false,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 26,
+        "overloaded_avoidance": 33,
+        "newly_overloaded": 7,
+        "newly_overloaded_busy": 7
+      },
+      {
+        "group": "sector geometry",
+        "case": "cell1_layer20",
+        "label": "1\u00b0 cells, 20 FL layers",
+        "main": false,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 139,
+        "overloaded_avoidance": 174,
+        "newly_overloaded": 37,
+        "newly_overloaded_busy": 1
+      },
+      {
+        "group": "sector geometry",
+        "case": "cell1_layer40",
+        "label": "1\u00b0 cells, 40 FL layers",
+        "main": false,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 110,
+        "overloaded_avoidance": 123,
+        "newly_overloaded": 14,
+        "newly_overloaded_busy": 2
+      },
+      {
+        "group": "sector geometry",
+        "case": "cell1.5_layer20",
+        "label": "1.5\u00b0 cells, 20 FL layers",
+        "main": false,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 76,
+        "overloaded_avoidance": 109,
+        "newly_overloaded": 34,
+        "newly_overloaded_busy": 3
+      },
+      {
+        "group": "sector geometry",
+        "case": "cell1.5_layer40",
+        "label": "1.5\u00b0 cells, 40 FL layers (main)",
+        "main": true,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 55,
+        "overloaded_avoidance": 70,
+        "newly_overloaded": 16,
+        "newly_overloaded_busy": 6
+      },
+      {
+        "group": "sector geometry",
+        "case": "cell2_layer20",
+        "label": "2\u00b0 cells, 20 FL layers",
+        "main": false,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 82,
+        "overloaded_avoidance": 111,
+        "newly_overloaded": 29,
+        "newly_overloaded_busy": 3
+      },
+      {
+        "group": "sector geometry",
+        "case": "cell2_layer40",
+        "label": "2\u00b0 cells, 40 FL layers",
+        "main": false,
+        "n_rerouted": null,
+        "warming_ef_removed_J": null,
+        "extra_fuel_pct": null,
+        "net_change_pct": null,
+        "overloaded_baseline": 53,
+        "overloaded_avoidance": 59,
+        "newly_overloaded": 7,
+        "newly_overloaded_busy": 0
+      }
+    ]
   }
 }

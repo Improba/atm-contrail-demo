@@ -1,0 +1,15 @@
+group,case,label,main,n_rerouted,warming_ef_removed_J,extra_fuel_pct,net_change_pct,overloaded_baseline,overloaded_avoidance,newly_overloaded,newly_overloaded_busy
+climate metric,agwp100,"AGWP100, efficacy 1 (main)",True,243.0,9258185740771540.0,0.06338477546374989,-27.123352387111144,55,70,16,6
+climate metric,agwp20,"AGWP20, efficacy 1",False,252.0,9261031104987008.0,0.08156992511655128,-67.01325966736275,55,68,14,6
+climate metric,agwp100_efficacy,"AGWP100, efficacy 0.42",False,234.0,9252645935090850.0,0.05016066481019232,-12.72193263418033,55,67,13,5
+climate metric,agwp20_efficacy,"AGWP20, efficacy 0.42",False,248.0,9259897575902822.0,0.07187586780910271,-38.15233598934567,55,70,16,6
+capacity rule,p90x1.0,P90 × 1.0,False,,,,,291,331,50,14
+capacity rule,p95x1.1,P95 × 1.1 (main),True,,,,,55,70,16,6
+capacity rule,p99x1.2,P99 × 1.2,False,,,,,0,3,3,0
+capacity rule,p95x1.1_floor10,"P95 × 1.1, at least 10/h",False,,,,,26,33,7,7
+sector geometry,cell1_layer20,"1° cells, 20 FL layers",False,,,,,139,174,37,1
+sector geometry,cell1_layer40,"1° cells, 40 FL layers",False,,,,,110,123,14,2
+sector geometry,cell1.5_layer20,"1.5° cells, 20 FL layers",False,,,,,76,109,34,3
+sector geometry,cell1.5_layer40,"1.5° cells, 40 FL layers (main)",True,,,,,55,70,16,6
+sector geometry,cell2_layer20,"2° cells, 20 FL layers",False,,,,,82,111,29,3
+sector geometry,cell2_layer40,"2° cells, 40 FL layers",False,,,,,53,59,7,0
