@@ -17,6 +17,7 @@ dependencies = [
     "numpy",
     "xarray",
     "plotly",
+    "pyarrow",
 ]
 
 [project.optional-dependencies]
