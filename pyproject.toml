@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=68", "pybind11>=2.12"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -10,10 +10,13 @@ readme = "README.md"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.11"
 dependencies = [
-    "pycontrails[ecmwf]>=0.60",
+    "pycontrails[ecmwf,gcp]>=0.60",
+    "gcsfs",
+    "zarr",
     "pandas",
     "numpy",
     "xarray",
+    "plotly",
 ]
 
 [project.optional-dependencies]
@@ -21,3 +24,11 @@ dev = ["pytest"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[project.scripts]
+atm-contrail-demo = "atm_contrail_demo.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not network'"
+markers = ["network: needs internet access or real ERA5 data (skipped by default)"]
