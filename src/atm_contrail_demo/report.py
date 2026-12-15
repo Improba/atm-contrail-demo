@@ -1,4 +1,4 @@
-"""Self-contained HTML report of one pipeline run."""
+"""HTML report of one pipeline run with interactive Plotly charts."""
 
 from __future__ import annotations
 
@@ -141,14 +141,14 @@ def _tiles(r: RunResult) -> str:
     fuel_sub = f'{a["extra_fuel_kg"]:+,.0f} kg'
     if rg:
         net_tile = ("kpi-net", "net climate change, contrails + CO2, across climate metrics",
-                    fr(*rg["net_change_pct"], "{:+.0f}", "%"),
-                    f"main case (100-year CO2, no efficacy): {net_pct:+.0f}%, {_fmt_energy(net)}")
+                    fr(*rg["net_change_pct"], "{:+.2f}", "%"),
+                    f"main case (100-year CO2, no efficacy): {net_pct:+.2f}%, {_fmt_energy(net)}")
         new_tile = ("kpi-newly-overloaded", "newly overloaded sector-hours, across capacity rules",
                     fr(*rg["newly_overloaded_capacity"]),
                     f'main case {sec["newly_overloaded"]:,} ({sec["resolved_overloaded"]:,} resolved); '
                     f'{fr(*rg["newly_overloaded_busy_network"])} in busy sectors')
         rerouted_sub += f'; {fr(*rg["n_rerouted"])} across climate metrics'
-        fuel_sub += f'; {fr(*rg["extra_fuel_pct"], "{:+.2f}", "%")} across climate metrics'
+        fuel_sub += f'; {fr(*rg["extra_fuel_pct"], "{:+.3f}", "%")} across climate metrics'
     else:
         net_word = "net cooling" if net < 0 else ("net warming" if net > 0 else "no change")
         net_tile = ("kpi-net", "net climate change", f"{net_pct:+.0f}%",
@@ -171,7 +171,7 @@ def _tiles(r: RunResult) -> str:
             f"{warm_pct:.0f}% of the {_fmt_energy_abs(warm0)} from warming contrails (main case)",
             "y",
         ),
-        _tile("kpi-fuel", "extra fuel", f'{a["extra_fuel_pct"]:+.2f}%', fuel_sub, "y"),
+        _tile("kpi-fuel", "fuel change", f'{a["extra_fuel_pct"]:+.3f}%', fuel_sub, "y"),
         _tile(*net_tile, "y"),
         _tile(
             "kpi-overload-baseline",
@@ -348,14 +348,16 @@ def _method(r: RunResult) -> str:
     s = r.summary
     offsets = ", ".join(f"{o:+,}" for o in sc.offsets_ft)
     co2 = s["avoidance"]["co2_ef_J_per_kg_co2"]
-    weather = {"era5": "ERA5 reanalysis", "synthetic": "a small synthetic weather field"}.get(
-        s["weather"], "user-supplied weather")
+    settings = s["run_settings"]
+    traffic = "synthetic" if settings["traffic_source"] == "generated" else "user-supplied"
     return f"""
 <ul>
-<li><b>Traffic</b>: {s['n_flights']:,} synthetic flights between major European airports
-(realistic airports, volumes and daily profile, not real flight plans), date {html.escape(sc.date)}.</li>
-<li><b>Weather</b>: {weather}. Contrails are modelled with CoCiP and fuel with the PS aircraft
-performance model, both from the open-source pycontrails library.</li>
+<li>The run covers {s['n_flights']:,} {traffic} flights on {html.escape(sc.date)}.</li>
+<li>Contrails are modelled with CoCiP and fuel with the PS aircraft performance model
+in pycontrails {html.escape(settings['versions']['pycontrails'])}. For the
+{settings['baseline_segments_below_grid']:,} of {settings['baseline_segments']:,} baseline
+segments starting below the meteorological grid, PS uses standard-atmosphere temperature
+and assumes zero wind.</li>
 <li><b>Avoidance</b>: for each flight whose contrail warms the climate, cruise level changes of
 {offsets} ft are tried over the part of the cruise that formed contrails (plus a 5 minute margin).
 The option with the lowest sum of contrail energy forcing and the energy-forcing equivalent of the
@@ -371,7 +373,7 @@ is overloaded when entries exceed capacity. Traffic outside the grid is not coun
 fields, soot). The main case applies no efficacy factor to contrails, and the CO2 equivalence depends
 on the time horizon: the <a href="#robustness">robustness check</a> shows the other choices. Capacities are derived from the baseline, so they say where load grows, not where
 real controllers would refuse it. Flights are not re-sequenced and no air traffic control
-constraint is applied to the level changes. Traffic is synthetic and sectors are simplified: the
+constraint is applied to the level changes. Sectors are simplified and the
 figures are illustrative, the method is the point.</p>
 """
 
@@ -396,14 +398,18 @@ def write_report(run_result: RunResult, path) -> Path:
             parts[key] = _fig_html(fig, first)
             first = False
 
+    s = r.summary
+    settings = s["run_settings"]
+    weather = {"era5": "ERA5 reanalysis", "synthetic": "Synthetic weather", "given": "Supplied weather"}
+    window = "17:00 to 21:00 UTC departures" if settings["light"] else "All departures"
     body = f"""
-<p class="sub"><b>A demonstrator with synthetic traffic and simplified sectors: figures are
-illustrative, the method is the point.</b></p>
+<p class="sub"><b>{html.escape(r.scenario.date)} · {weather[s['weather']]} · {window} ·
+Contrail age limit of {settings['max_age_hours']} hours</b></p>
 <p class="lead">Some flights leave long-lived contrails that trap heat. Flying a few thousand feet
 higher or lower while crossing a humid layer can avoid most of that warming, at the cost of a little
 extra fuel. But moving flights between levels also moves load between air traffic sectors. This
 report asks: if the flights with warming contrails change level, how much climate benefit is gained,
-and do any sectors become overloaded? It uses one simulated day of synthetic traffic on a regular
+and do any sectors become overloaded? It uses a sample of traffic on a regular
 sector grid, so the figures are illustrative; the ranges show how much they move with the main
 modelling choices.</p>
 {report_text.toc()}

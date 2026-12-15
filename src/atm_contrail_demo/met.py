@@ -27,7 +27,11 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 from pycontrails import MetDataset
-from pycontrails.models.humidity_scaling import HistogramMatching, HumidityScaling
+from pycontrails.models.humidity_scaling import (
+    ConstantHumidityScaling,
+    HistogramMatching,
+    HumidityScaling,
+)
 from pycontrails.physics import geo, thermo
 
 logger = logging.getLogger(__name__)
@@ -69,8 +73,8 @@ _ERA5_ATTRS = {"provider": "ECMWF", "dataset": "ERA5", "product": "reanalysis"}
 BBox = tuple[float, float, float, float]  # (lon_min, lon_max, lat_min, lat_max)
 
 
-def default_humidity_scaling() -> HumidityScaling:
-    """Humidity correction recommended for ERA5 with CoCiP.
+def default_humidity_scaling(met: MetDataset | None = None) -> HumidityScaling:
+    """Correct ERA5 humidity and preserve the prescribed synthetic humidity.
 
     ERA5 underestimates ice supersaturation in the upper troposphere. pycontrails
     corrects this by matching the ERA5 relative-humidity-over-ice distribution to
@@ -80,6 +84,10 @@ def default_humidity_scaling() -> HumidityScaling:
 
     Pass the result to ``Cocip(..., humidity_scaling=default_humidity_scaling())``.
     """
+    if met is not None and met.data.attrs.get("synthetic"):
+        # Use the identity transform. The analytic field has ERA5 metadata for
+        # radiation processing, but has no ERA5 humidity bias.
+        return ConstantHumidityScaling(rhi_adj=1.0)
     return HistogramMatching(level_type="model")
 
 
@@ -227,7 +235,7 @@ DRY_RHI = 0.3
 #: Default grid of :func:`synthetic_met`.
 SYNTHETIC_LONGITUDES = np.arange(0.0, 20.5, 1.0)
 SYNTHETIC_LATITUDES = np.arange(42.0, 58.5, 1.0)
-SYNTHETIC_LEVELS_HPA = np.array([200.0, 250.0, 300.0, 350.0, 400.0])
+SYNTHETIC_LEVELS_HPA = np.array(DEFAULT_PRESSURE_LEVELS_HPA)
 
 
 def synthetic_met(
@@ -322,4 +330,6 @@ def synthetic_met(
         coords={"longitude": lon, "latitude": lat, "level": [-1.0], "time": times},
     )
 
+    met_ds.attrs["synthetic"] = 1
+    rad_ds.attrs["synthetic"] = 1
     return MetDataset(met_ds, **_ERA5_ATTRS), MetDataset(rad_ds, **_ERA5_ATTRS)

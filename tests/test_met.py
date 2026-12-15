@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import time
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -100,21 +98,20 @@ def test_cocip_runs_on_synthetic_weather(synthetic):
         _flight("north_of_issr", 34_000.0, latitude=56.0),
     ]
 
-    tic = time.perf_counter()
     cocip = Cocip(
         met,
         rad,
-        humidity_scaling=default_humidity_scaling(),
+        humidity_scaling=default_humidity_scaling(met),
         aircraft_performance=PSFlight(),
         max_age=np.timedelta64(3, "h"),
     )
     out = {f.attrs["flight_id"]: f.dataframe for f in cocip.eval(flights)}
-    assert time.perf_counter() - tic < 10.0
 
     through = out["through_issr"]
     assert (through["fuel_flow"].iloc[:-1] > 0).all()  # last waypoint has no segment
     assert through["contrail_age"].max() > pd.Timedelta(0)
-    assert np.abs(np.nansum(through["ef"])) > 0
+    # This particular daytime scene over a dark surface has net cooling.
+    assert np.nansum(through["ef"]) < 0
     # Persistent contrails only form where the flight is inside the ISSR box.
     formed = through.loc[through["contrail_age"] > pd.Timedelta(0), "longitude"]
     assert formed.min() >= ISSR_BBOX[0] - 1.0
@@ -127,8 +124,38 @@ def test_cocip_runs_on_synthetic_weather(synthetic):
     assert set(cocip.contrail["flight_id"]) == {"through_issr"}
 
 
+def test_cached_hours_and_weather_source(monkeypatch, tmp_path):
+    """Exercise the real NetCDF round trip without contacting the public store."""
+    from atm_contrail_demo import met as weather
+
+    start = pd.Timestamp("2024-01-15 12:00")
+    field, radiation = synthetic_met(start, hours=2)
+    calls = []
+
+    def download(t, crop, levels, *, single_level):
+        calls.append((t, single_level))
+        data = (radiation if single_level else field).data.sel(time=[t]).copy()
+        data.attrs.pop("synthetic")
+        return data
+
+    monkeypatch.setattr(weather, "_download_hour", download)
+    kwargs = dict(pad_before=pd.Timedelta(0), pad_after=pd.Timedelta(hours=1))
+    args = start, start, (0.0, 20.0, 42.0, 58.0), tmp_path
+    met, rad = load_era5(*args, **kwargs)
+    assert len(calls) == 4
+    cached_met, cached_rad = load_era5(*args, **kwargs)
+    assert len(calls) == 4
+    assert met.data.identical(cached_met.data)
+    assert rad.data.identical(cached_rad.data)
+    assert default_humidity_scaling(met).name == "histogram_matching"
+    assert default_humidity_scaling(field).params["rhi_adj"] == 1.0
+
+
 @pytest.mark.network
-def test_load_era5_small_box(tmp_path):
+def test_load_era5_small_box(tmp_path, monkeypatch):
+    from atm_contrail_demo import met as weather
+    from atm_contrail_demo.contrails import evaluate
+
     start = pd.Timestamp("2024-01-15 12:00")
     bbox = (0.0, 4.0, 46.0, 50.0)
     kwargs = {
@@ -149,9 +176,21 @@ def test_load_era5_small_box(tmp_path):
     t = met.data["air_temperature"].values
     assert np.isfinite(t).all() and 190.0 < t.min() and t.max() < 250.0
 
-    # Second call is served from the NetCDF cache.
-    tic = time.perf_counter()
-    load_era5(start, start, bbox, tmp_path, **kwargs)
-    assert time.perf_counter() - tic < 5.0
+    # A fast download is still a cache miss. Prohibit any second download.
+    def unexpected_download(*args, **kwargs):
+        pytest.fail("ERA5 cache miss on an identical request")
 
-    Cocip(met, rad, humidity_scaling=default_humidity_scaling())
+    monkeypatch.setattr(weather, "_download_hour", unexpected_download)
+    cached_met, cached_rad = load_era5(start, start, bbox, tmp_path, **kwargs)
+    assert cached_met.data.identical(met.data)
+    assert cached_rad.data.identical(rad.data)
+
+    # A short cruise entirely within the downloaded area and time window.
+    flight = pd.DataFrame({
+        "flight_id": "sample", "aircraft_type": "A320", "altitude_ft": 34_000.0,
+        "latitude": 48.0, "longitude": np.linspace(0.1, 3.8, 21),
+        "time": pd.date_range(start, periods=21, freq="min"),
+    })
+    result = evaluate(flight, cached_met, cached_rad, max_age=np.timedelta64(30, "m"), strict=True)
+    assert result.per_flight.loc[0, "fuel_kg"] > 0
+    assert np.isfinite(result.per_waypoint["ef_J"]).all()

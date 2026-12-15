@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 
 from atm_contrail_demo.so6 import _haversine_nm, read_so6, write_so6
 
@@ -80,3 +81,16 @@ def test_decimation_keeps_ends_and_level_changes(tmp_path):
     assert back["time"].iloc[-1] == traj["time"].iloc[-1]
     # top of climb (index 3) and start of descent (index 5) are kept
     assert set(traj["time"].iloc[[3, 5]]) <= set(back["time"])
+
+
+def test_rounded_seconds_keep_endpoints_without_zero_time_legs(tmp_path):
+    traj = _flight(n=5)
+    traj.loc[1, "time"] = traj.time.iloc[0] + pd.Timedelta(milliseconds=200)
+    traj.loc[4, "time"] = traj.time.iloc[3] + pd.Timedelta(milliseconds=200)
+    path = tmp_path / "rounded.so6"
+    assert write_so6(traj, path) == 2
+    back = read_so6(path)
+    assert (back.time.diff().dropna() > pd.Timedelta(0)).all()
+    np.testing.assert_allclose(back.longitude, traj.longitude.iloc[[0, 2, 4]], atol=1e-5)
+    with pytest.raises(ValueError, match="SO6 time resolution"):
+        write_so6(traj.iloc[:2], path)

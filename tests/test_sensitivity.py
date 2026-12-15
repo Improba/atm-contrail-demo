@@ -25,7 +25,9 @@ from atm_contrail_demo.sensitivity import (
     GEOMETRIES,
     GEOMETRY,
     METRIC,
+    METRIC_CASES,
     run_sensitivity,
+    score_fixed_plan,
     summarise,
 )
 from atm_contrail_demo.traffic import generate_traffic
@@ -144,6 +146,34 @@ def test_metric_ordering(setup):
     assert n["agwp20"] > n["agwp100_efficacy"]  # the stub spans the threshold
 
 
+def test_fixed_plan_cost_cannot_beat_reoptimisation(setup):
+    r, table, _ = setup
+    main = _row(table, "agwp100")
+    assert main.fixed_plan_net_change_J == pytest.approx(r.avoidance.summary["net_change_J"])
+    assert main.fixed_plan_worse_flights == 0
+    metrics = table[table.group == METRIC]
+    assert (metrics.net_change_J <= metrics.fixed_plan_net_change_J + 1).all()
+    assert metrics.fixed_plan_worse_flights.max() > 0
+    assert table.loc[table.group != METRIC, "fixed_plan_net_change_J"].isna().all()
+
+
+def test_same_move_can_reverse_sign_when_efficacy_changes():
+    # Avoiding 6 GJ at a cost of 1 kg of fuel pays off at full weight only.
+    moves = pd.DataFrame({
+        "chosen_offset_ft": [2000],
+        "ef_before_J": [6e9], "ef_after_J": [0.0],
+        "fuel_before_kg": [1000.0], "fuel_after_kg": [1001.0],
+    })
+    main = score_fixed_plan(moves, METRIC_CASES[0])
+    scaled = score_fixed_plan(moves, METRIC_CASES[2])
+    assert main["fixed_plan_net_change_J"] < 0 < scaled["fixed_plan_net_change_J"]
+    assert main["fixed_plan_worse_flights"] == 0
+    assert scaled["fixed_plan_worse_flights"] == 1
+    moves.loc[0, "fuel_after_kg"] = np.nan
+    with pytest.raises(ValueError, match="non-finite"):
+        score_fixed_plan(moves, METRIC_CASES[0])
+
+
 def test_plan_avoidance_efficacy_and_cache(traffic):
     stub = Stub()
     base = stub(traffic)
@@ -216,4 +246,5 @@ def test_no_candidate(traffic):
     table = run_sensitivity(r)
     assert (table.loc[table["group"] == METRIC, "n_rerouted"] == 0).all()
     assert (table["newly_overloaded"] == 0).all()
+    assert summarise(table)["ranges"]["fixed_plan_net_change_J"] == [0.0, 0.0]
     assert summarise(table)["ranges"]["net_change_pct"] == [0.0, 0.0]

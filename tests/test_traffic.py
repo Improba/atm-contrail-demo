@@ -66,15 +66,10 @@ def test_altitude_range_and_profile(df):
     assert g.max().max() <= 39000 + 1e-6
 
 
-def test_semicircular_rule(df):
-    cruise = df.groupby("flight_id").agg(
-        alt=("altitude_ft", "max"),
-        lon0=("longitude", "first"),
-        lon1=("longitude", "last"),
-        lat0=("latitude", "first"),
-        lat1=("latitude", "last"),
-    )
-    fl = (cruise["alt"] / 100).round().astype(int)
+@pytest.mark.parametrize("seed", [42, 7, 17])
+def test_semicircular_rule(seed):
+    df = generate_traffic(Scenario(n_flights=400, seed=seed))
+    fl = df.groupby("flight_id").altitude_ft.max() / 100
     assert (fl % 10 == 0).all()
     odd = (fl // 10) % 2 == 1
     # Direction by initial bearing: recompute from the first two waypoints.
@@ -86,11 +81,12 @@ def test_semicircular_rule(df):
     y = np.sin(dl) * np.cos(p2)
     x = np.cos(p1) * np.sin(p2) - np.sin(p1) * np.cos(p2) * np.cos(dl)
     east = (np.degrees(np.arctan2(y, x)) % 360) < 180
-    # Short flights climb through the first minute only; skip if mismatch is bearing noise.
+    # Short routes can cap the cruise level, but must preserve parity.
+    assert (odd == east).all()
     long_flights = flight_duration_minutes(df) > 150
-    ok = (odd == east) | ~long_flights
-    assert ok.all()
-    assert fl[long_flights].min() >= 330
+    assert long_flights.any() and (~long_flights).any()
+    # FL330 steps down to FL320 for westbound traffic.
+    assert fl[long_flights].between(320, 390).all()
 
 
 def test_durations_plausible():

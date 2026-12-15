@@ -1,0 +1,41 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install package and compile C++ extension
+        run: python -m pip install ".[dev]"
+      - name: Test the installed package including C++ parity
+        run: |
+          python -c "from atm_contrail_demo.sectors import cpp_available; assert cpp_available()"
+          python -m pytest -q --durations=5
+      - name: Test the uncompiled source tree with NumPy only
+        if: matrix.python == '3.12'
+        env:
+          PYTHONPATH: src
+        run: |
+          python -c "from atm_contrail_demo.sectors import cpp_available; assert not cpp_available()"
+          python -m pytest -q --durations=5

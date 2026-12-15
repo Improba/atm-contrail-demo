@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from atm_contrail_demo.avoidance import (
+    CO2_EF20_J_PER_KG_CO2,
     CO2_EF_J_PER_KG_CO2,
     DECISION_COLUMNS,
     plan_avoidance,
@@ -178,6 +179,28 @@ def test_keeps_baseline_when_contrail_too_small():
     pd.testing.assert_frame_equal(res.traj, traj)
 
 
+@pytest.mark.parametrize("margin_J, expected_offset", [(-1, 0), (0, 0), (1, 2000)])
+def test_fuel_break_even(margin_J, expected_offset):
+    """Stay put at exact equality. All totals here are exactly representable in J."""
+    traj = make_flight("A", 37000)
+    # One warming minute. The only alternative burns 25 kg more, i.e. 79 kg CO2.
+    stub = Stub({"A": (36000, 38000, 60, 60)}, ef_per_min=79e9 + margin_J)
+    baseline = stub(traj)
+    baseline.per_flight.loc[0, ["fuel_kg", "co2_kg"]] = [1000, 3160]
+
+    def evaluate_option(table):
+        option = stub(table)
+        option.per_flight.loc[0, ["fuel_kg", "co2_kg"]] = [1025, 3239]
+        return option
+
+    result = plan_avoidance(traj, baseline, evaluate_option, offsets_ft=(2000,),
+                            co2_ef_J_per_kg_co2=1e9)
+    assert result.decisions.loc[0, "chosen_offset_ft"] == expected_offset
+    assert result.summary["net_change_J"] == min(0, -margin_J)
+    if not expected_offset:
+        pd.testing.assert_frame_equal(result.traj, traj)
+
+
 def test_non_candidates_untouched(scene):
     traj, stub = scene
     res, _ = run(traj, stub)
@@ -258,8 +281,10 @@ def test_summary_consistent(scene):
 
 
 def test_co2_equivalence_constant():
-    # AGWP100(CO2) x Earth area x seconds per year ~ 1.44e9 J per kg CO2.
-    assert 1.3e9 < CO2_EF_J_PER_KG_CO2 < 1.6e9
+    # IPCC AR6 WGI errata, Table 7.SM.7. Convert pW m-2 yr kg-1 to J kg-1.
+    conversion = 1e-12 * 5.101e14 * 31_557_600
+    assert CO2_EF_J_PER_KG_CO2 == pytest.approx(0.093 * conversion)
+    assert CO2_EF20_J_PER_KG_CO2 == pytest.approx(0.0253 * conversion)
 
 
 def test_non_parity_offset_warns():

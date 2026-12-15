@@ -5,72 +5,75 @@
 This is a **demonstrator**: it runs on synthetic traffic and simplified sectors, and its
 figures are illustrative. They show the method, not operational values.
 
-Contrails, the condensation trails behind aircraft, are estimated to warm the climate
-about as much as aviation's CO₂, or more (Lee et al., 2021). Most of that warming
-comes from a small share of flights that cross ice-supersaturated air. Moving those
-flights a few thousand feet up or down is one of the cheapest climate measures
-available to aviation, and it is now being trialled in Europe and the United States.
+The planner tries small altitude changes for flights that form warming contrails.
+The network model then counts how those choices redistribute traffic across
+sectors and hours. A lower climate cost for individual flights can coincide with
+more sector-hours above the assumed capacity.
 
-Research so far optimises flights **one at a time**. This demo asks the next question,
-the one an air navigation network has to answer before deploying the idea: **if
-hundreds of flights change level on the same day, what does it do to sector load?**
+## Reproducible offline example
 
-## Results: one winter day over western Europe
+Run `atm-contrail-demo run --weather synthetic --out outputs/synthetic` with the
+default seed (42). This uses a prescribed humid region and a uniform wind. The
+date sets the solar cycle. **The weather is synthetic, even on 15 January 2024.**
 
-15 January 2024, ERA5 weather, 3,000 flights, study area 5°W–10°E, 42°N–55°N,
-FL250–FL410.
+In a reference run with Python 3.12.3, pycontrails 0.66.1, NumPy 2.5.5 and
+pandas 3.1.2, 255 of 3,000 flights had net warming contrails. The main plan
+moved 138. Baseline sector entries totalled 24,863, increasing to 24,910.
+Overloaded sector-hours went from 55 to 58. Total in-grid occupancy in each
+scenario was 116,967 flight-minutes. These are checks on the calculation,
+not estimates of conditions on that day.
 
-| | Baseline | With contrail avoidance |
-|---|---:|---:|
-| Flights forming persistent contrails | 730 | |
-| Flights whose contrails warm the climate | 504 | |
-| Flights moved (±2,000 or ±4,000 ft) | | **243** (8 % of traffic) |
-| Warming contrail forcing | 11.9 PJ | **−9.3 PJ (−78 %)** |
-| Fuel burn | 6,478 t | +4.1 t (**+0.06 %**) |
-| Net climate impact, contrails + CO₂ | | **−27 %**, range −13 % to −67 % (depends on the climate metric: 100- vs 20-year horizon, contrail efficacy) |
-| Sector-hours over capacity | 55 | **70**, 16 of them new (3 to 50 new depending on capacity rule and sector size; most new overloads are in small, lightly loaded cells) |
+## How to read the sensitivity analysis
 
-**Reading:** the direction of the effect is robust: a climate gain at a small fuel
-cost, with load shifted between flight levels and sectors. Its size is not: it depends
-on the real sectorisation and capacities, which this demonstrator does not have.
-Whatever the exact numbers, contrail avoidance cannot be planned flight by flight: it
-has to be assessed at network level, with the tools used today for capacity planning
-and flow management.
+The planner can keep the baseline trajectory, so **re-optimising** for each
+climate metric guarantees that its modelled cost cannot increase. A second
+calculation keeps the **same moves** from the main plan and scores them under
+each metric. This can reveal individual decisions that increase climate cost
+even when the total falls.
 
-The full interactive report (map of moved flights, sector charts, a step-by-step
-explanation of the science, and technical appendices) is in
-[`results/2024-01-15/report.html`](results/2024-01-15/report.html): download it and
-open it in a browser. A PDF version, readable directly on GitHub, is in
-[`results/2024-01-15/report.pdf`](results/2024-01-15/report.pdf).
+| Climate metric | Re-optimised change (TJ) | Same 138 moves (TJ) | Moves worse than baseline |
+|---|---:|---:|---:|
+| AGWP100, efficacy 1 | −507.11 | −507.11 | 0 |
+| AGWP20, efficacy 1 | −505.68 | −505.36 | 0 |
+| AGWP100, efficacy 0.42 | −214.44 | −214.37 | 1 |
+| AGWP20, efficacy 0.42 | −212.64 | −212.63 | 0 |
 
-> These figures come from synthetic traffic and simplified sectors (see
-> [Limits](#limits)). Treat them as an illustration of the method.
+Compare plans **within a row**. The baseline and both plans use the same
+weights in that row. Negative changes indicate a lower modelled cost.
+The four metrics combine 20- and 100-year horizons with contrail weights of
+1 and 0.42. The network cases vary capacity rules and grid geometry while
+holding the main traffic plan fixed. The ranges describe these choices only.
+They do not quantify uncertainty in forecasts, traffic or aircraft performance.
 
-## How robust are these numbers?
+## Archived ERA5 example, 15 January 2024
 
-The report includes a sensitivity analysis. Climate metric cases: AGWP100 and AGWP20,
-and a contrail efficacy of 0.42 (Lee et al., 2021). Network cases: capacity rules
-P90×1.0, P95×1.1, P99×1.2 and a floor of 10 entries per hour, cell sizes of 1.0, 1.5
-and 2.0°, and layers of 2,000 and 4,000 ft. The ranges quoted above come from these
-cases.
+**The [original report](results/2024-01-15/report.html), [PDF](results/2024-01-15/report.pdf)
+and [tables](results/2024-01-15/) preserve the run at revision `c88d91e`.**
+The original fuel integral counted missing fuel flow as zero. Of 228,275 baseline
+segments, 67,763 start below the 450 hPa weather grid. The archive also uses
+the original CO₂ coefficients from before the IPCC correction. Its 6,478 t fuel
+total and −27 % climate change should not be used as current results. A fresh
+ERA5 run is required for a like-for-like replacement.
 
-| Case | Flights moved | Extra fuel | Net climate change | Overloaded sector-hours | New | New, busy sectors (≥ 10/h) |
-|---|---:|---:|---:|---:|---:|---:|
-| **Main: AGWP100, efficacy 1** | 243 | +0.06 % | −27 % | 55 → 70 | 16 | 6 |
-| AGWP20, efficacy 1 | 252 | +0.08 % | −67 % | 55 → 68 | 14 | 6 |
-| AGWP100, efficacy 0.42 | 234 | +0.05 % | −13 % | 55 → 67 | 13 | 5 |
-| AGWP20, efficacy 0.42 | 248 | +0.07 % | −38 % | 55 → 70 | 16 | 6 |
-| Capacity P90 × 1.0 | | | | 291 → 331 | 50 | 14 |
-| Capacity P99 × 1.2 | | | | 0 → 3 | 3 | 0 |
-| Capacity P95 × 1.1, at least 10/h | | | | 26 → 33 | 7 | 7 |
-| Sectors 1° × 2,000 ft | | | | 139 → 174 | 37 | 1 |
-| Sectors 2° × 4,000 ft | | | | 53 → 59 | 7 | 0 |
+The archived plans can still be scored with different weights without
+downloading weather. This reuses the saved fuel differences, so it cannot
+recover missing fuel or determine what a new optimisation would choose.
 
-In every case, avoidance removes about 78 % of the warming contrail forcing for less
-than 0.1 % extra fuel, and the net climate effect is a reduction. New overloads appear
-in every network definition, but their number ranges from 3 to 50: the size of the
-network effect depends on real sectorisation and capacities, which this demonstrator
-does not have. The full table (14 cases) is in the report and in `sensitivity.csv`.
+```python
+import pandas as pd
+from atm_contrail_demo.sensitivity import METRIC_CASES, score_fixed_plan
+
+decisions = pd.read_csv("results/2024-01-15/decisions.csv")
+for metric in METRIC_CASES:
+    print(metric.key, score_fixed_plan(decisions, metric))
+```
+
+Replaying the 243 saved level changes reproduces the archived entry counts and
+overloads (55 baseline, 70 with avoidance, 16 new and one resolved). Three
+flights reach exactly FL410, the excluded upper boundary of the grid. This
+removes 76 flight-minutes from the measured volume without reducing flight time.
+The hourly split also adds 20 sector-hours with occupancy but no entries, and
+changes the derived capacity of sector 95 from 13 to 12 entries per hour.
 
 ## From demonstrator to network study
 
@@ -120,32 +123,43 @@ This is the natural next step from the present demonstrator.
    each flight meets the conditions for persistent contrails, follows each contrail
    for up to 12 hours as it drifts and spreads, and computes its **energy forcing**,
    the total energy it adds to (or removes from) the Earth system over its life. Fuel
-   burn comes from the open Poll-Schumann aircraft performance model.
+   burn comes from the open Poll-Schumann aircraft performance model. Below the
+   meteorological grid we use standard-atmosphere temperature and zero wind for
+   fuel. This is an approximation for climb and descent. The pipeline rejects
+   incomplete route coverage and out-of-grid cruise levels at or above FL250.
+   Synthetic runs retain the prescribed humidity. ERA5 runs use model-level
+   histogram matching.
 4. **Avoidance** (`avoidance.py`). For each flight whose contrail warms, the cruise
    segment that formed it is moved by ±2,000 ft or ±4,000 ft, with realistic climb and
    descent rates, within the aircraft ceiling and above FL250. All candidates are
    re-evaluated in one batch per option, and each flight keeps the option with the
    lowest total climate cost: contrail energy forcing plus the CO₂ of the fuel burnt,
-   converted with the IPCC AR6 100-year absolute global warming potential of CO₂.
+   converted with the 100-year absolute global warming potential of CO₂.
+   We use 0.0930 and 0.0253 pW m⁻² yr kg⁻¹ for 100 and 20 years respectively,
+   from the [corrected IPCC AR6 WGI Table 7.SM.7, p. 5](https://www.ipcc.ch/report/ar6/wg1/downloads/report/IPCC_AR6_WGI_Errata.pdf#page=5).
 5. **Sector load** (`sectors.py`, `src/cpp/core.cpp`). The study area is cut into
    sectors (1.5° cells × 4,000 ft layers). A C++ kernel counts, hour by hour, the
-   flights entering each sector and the minutes they spend in it. Each sector's
-   capacity is set from its own baseline load (95th percentile of hourly entries
-   + 10 %), and every sector-hour is compared before and after avoidance.
-6. **Outputs** (`pipeline.py`, `report.py`, `so6.py`). A self-contained HTML report,
+   flights entering each sector and their occupancy. Each segment stays in
+   its starting sector until the next sample. Minutes are split at hour boundaries
+   without extra entries. The study band is half-open, FL250 ≤ level < FL410.
+   The summary reports total in-grid flight-minutes before and after each run.
+   Capacity is the 95th percentile of hourly entries over
+   active baseline hours, multiplied by 1.1, rounded up and floored at one.
+6. **Outputs** (`pipeline.py`, `report.py`, `so6.py`). An HTML report with online charts,
    CSV tables of decisions and sector loads, a JSON summary, and both traffic samples
    (baseline and with avoidance) in the **SO6** segment format read by network
-   simulation tools, so the scenario can be replayed in a full network model.
+   simulation tools. `summary.json` records the effective weather extent, age limit,
+   humidity scaling, below-grid segment count and library versions. In
+   `sector_comparison.csv`, occupancy is in flight-minutes and overload uses entries.
+   SO6 rounds to whole seconds and flight levels. Consecutive samples rounding
+   to the same second are merged to keep segment durations positive.
 
 ### Why Python and C++
 
 The pipeline is Python, the language of the atmospheric-science and data-science
 ecosystem (pycontrails, xarray, pandas). The sector-load kernel is C++17 exposed
-through pybind11. On the counting step itself it is about 30 times faster than the
-NumPy reference implementation it is tested against (230,000 waypoints in about 2 ms).
-The whole study, however, is dominated by the contrail model, so this speed-up does
-not change the total run time much. The point is to show how a compute kernel slots
-into a C++ simulation platform.
+through pybind11. A NumPy implementation supplies a fallback and a reference for
+the C++ parity tests. Per-step timings in `summary.json` include data preparation.
 
 ## Run it
 
@@ -156,16 +170,17 @@ git clone https://github.com/Improba/atm-contrail-demo
 cd atm-contrail-demo
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-python setup.py build_ext --inplace   # builds the C++ kernel (optional: NumPy fallback)
 
-atm-contrail-demo run --light          # quick look: evening flights, ~11 h of weather
-atm-contrail-demo run                  # the full day shown above
+atm-contrail-demo run --weather synthetic --out outputs/synthetic
+atm-contrail-demo run --light --out outputs/evening
+atm-contrail-demo run --out outputs/era5
 ```
 
-The first full run downloads about 40 hours of ERA5 (around 12 minutes, cached in
-`data/era5/`); after that the whole study runs in about 30 seconds. `--light` keeps
-the flights departing between 17:00 and 21:00 UTC (night-time contrails are the ones
-that warm) and needs about a quarter of the weather. Results go to `outputs/`.
+The full run needs about 40 hours of ERA5. The public store uses global chunks,
+so a cold cache can require substantial bandwidth and memory even for a small
+region. Cropped fields are cached by hour in `data/era5/`. The `--light` mode
+keeps departures from 17:00 inclusive to 21:00 exclusive UTC and follows
+contrails for up to 4 hours instead of 12. It is an evening sample.
 
 Other options: `--date YYYY-MM-DD`, `--n-flights N`, `--weather synthetic` (an
 analytic test atmosphere, no download), `--out DIR`.
@@ -173,14 +188,23 @@ analytic test atmosphere, no download), `--out DIR`.
 ### Tests
 
 ```bash
-pytest            # 73 tests, offline, about 5 seconds
-pytest -m network # also checks a real ERA5 download
+pytest            # offline tests
+pytest -m network # real ERA5 download and cache check
 ```
 
-Every step has its own tests: traffic realism, weather variables, contrail formation
-inside and outside a synthetic ice-supersaturated region, avoidance choices and
-climb/descent limits, C++ against NumPy on random traffic, SO6 round trip, and the
-end-to-end pipeline. The plan they follow is in [`docs/PLAN.md`](docs/PLAN.md).
+[GitHub Actions](.github/workflows/tests.yml) runs the offline suite on pull
+requests and pushes to `main` with Python 3.11 and 3.12. It checks that the C++
+extension loaded and also runs the NumPy fallback on 3.12. Use
+`pytest --durations=5` to see timings without imposing hardware-dependent limits.
+
+The tests cover flight profiles, contrail formation and sign, missing fuel flow,
+the exact CO2 break-even point, hourly sector counts and SO6 round trips.
+The synthetic end-to-end case checks which flights move and recomputes the
+climate budget from the exports. A separate offline test replays the 243 saved
+altitude changes against the archived sector entries. This checks the network
+calculation only. The optional network test downloads two ERA5 hours, verifies
+cache reuse and evaluates a short cruise. Neither test validates the archived
+full-day climate estimate.
 
 ## Limits
 
@@ -209,7 +233,8 @@ end-to-end pipeline. The plan they follow is in [`docs/PLAN.md`](docs/PLAN.md).
   metrics for contrail avoidance*, Atmos. Chem. Phys. 24, 9401–9417.
 - Smretschnig et al. (2026), *Can we achieve significant climate mitigation by
   optimising only for contrails?*, JECATS preprint jecats-2026-13.
-- IPCC AR6 WG1 (2021), Chapter 7 supplementary material, Table 7.SM.7.
+- IPCC AR6 WGI (2021), Chapter 7 supplementary material, Table 7.SM.7,
+  [errata dated 7 October 2025](https://www.ipcc.ch/report/ar6/wg1/downloads/report/IPCC_AR6_WGI_Errata.pdf#page=5).
 - Lee et al. (2021), *The contribution of global aviation to anthropogenic climate
   forcing for 2000 to 2018*, Atmos. Environ. 244, 117834.
 - Hersbach et al. (2020), *The ERA5 global reanalysis*, Q. J. R. Meteorol. Soc. 146.

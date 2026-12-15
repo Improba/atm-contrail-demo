@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -56,8 +56,8 @@ def _flight(
 
 @pytest.fixture(scope="module")
 def night():
-    """Night-time weather (18:00-02:00 UTC) and a batch of hand-made flights."""
-    met, rad = synthetic_met("2024-01-15 18:00", hours=8)
+    """Night-time weather (18:00-04:00 UTC) and a batch of hand-made flights."""
+    met, rad = synthetic_met("2024-01-15 18:00", hours=11)
     traj = pd.concat(
         [
             _flight("through", 34_000.0),
@@ -153,10 +153,61 @@ def test_flight_outside_met_domain_gives_zeros(night):
 
 
 def test_daytime_contrail_cools():
-    met, rad = synthetic_met("2024-01-15 08:00", hours=6)
+    met, rad = synthetic_met("2024-01-15 08:00", hours=8)
     res = evaluate(_flight("day", 34_000.0, start="2024-01-15 10:00"), met, rad, max_age=MAX_AGE)
     assert res.per_flight.loc[0, "contrail_ef_J"] < 0
     assert res.per_flight.loc[0, "contrail_length_m"] > 0
+
+
+def test_fuel_includes_low_altitude_segments(night, monkeypatch):
+    from pycontrails.models.cocip import Cocip
+
+    met, rad, _, _ = night
+    traj = _flight("climb", 34_000.0)
+    traj.loc[:17, "altitude_ft"] = np.arange(18) * 2_000.0
+    traj.loc[43:, "altitude_ft"] = np.arange(17, -1, -1) * 2_000.0
+    original = Cocip.eval
+    flows = []
+
+    def record(model, fleet):
+        result = original(model, fleet)
+        flows.extend(result.dataframe["fuel_flow"].iloc[:-1])
+        return result
+
+    monkeypatch.setattr(Cocip, "eval", record)
+    result = evaluate(traj, met, rad, max_age=MAX_AGE, strict=True)
+    assert len(flows) == 60 and np.all(np.asarray(flows) > 0)
+    assert result.per_flight.loc[0, "fuel_kg"] == pytest.approx(60 * sum(flows))
+
+
+@pytest.mark.parametrize("invalid", [np.nan, np.inf, -1.0])
+def test_invalid_fuel_flow_cannot_silently_reduce_burn(night, monkeypatch, invalid):
+    from pycontrails.models.cocip import Cocip
+
+    met, rad, _, _ = night
+    traj = _flight("broken", 34_000.0)
+    data = traj.assign(fuel_flow=1.0)
+    data.loc[30, "fuel_flow"] = invalid
+    monkeypatch.setattr(Cocip, "eval", lambda self, fleet: SimpleNamespace(dataframe=data))
+    with pytest.raises(ValueError, match="Invalid PS fuel flow on 1 flight segment"):
+        evaluate(traj, met, rad, max_age=MAX_AGE, strict=True)
+
+
+def test_strict_rejects_partial_and_above_grid_flights(night):
+    met, rad, _, _ = night
+    for column, value in (("longitude", -1.0), ("altitude_ft", 46_000.0)):
+        traj = _flight("partial", 34_000.0)
+        traj.loc[30, column] = value
+        with pytest.raises(ValueError, match="outside the weather domain"):
+            evaluate(traj, met, rad, max_age=MAX_AGE, strict=True)
+
+
+def test_duplicate_time_is_not_a_valid_segment(night):
+    met, rad, _, _ = night
+    traj = _flight("duplicate", 34_000.0)
+    traj.loc[1, "time"] = traj.time.iloc[0]
+    with pytest.raises(ValueError, match="unique"):
+        evaluate(traj, met, rad, max_age=MAX_AGE)
 
 
 def test_mixed_generated_traffic():
@@ -164,14 +215,14 @@ def test_mixed_generated_traffic():
     traj = generate_traffic(scenario)
     # Keep the generated row order but shuffle the index labels to check alignment.
     traj.index = np.random.default_rng(0).permutation(len(traj)) + 1000
-    met, rad = synthetic_met(scenario.start - pd.Timedelta(hours=1), hours=27)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # partially-outside flights may warn
-        res = evaluate(traj, met, rad, max_age=MAX_AGE)
+    met, rad = synthetic_met(
+        scenario.start - pd.Timedelta(hours=1), hours=32,
+        longitudes=np.arange(-15., 24.), latitudes=np.arange(33., 67.),
+    )
+    res = evaluate(traj, met, rad, max_age=MAX_AGE, strict=True)
 
     n_flights = traj["flight_id"].nunique()
     assert len(res.per_flight) == n_flights
     assert res.per_waypoint.index.equals(traj.index)
-    assert (res.per_flight["fuel_kg"] >= 0).all()
-    assert (res.per_flight["fuel_kg"] > 0).sum() >= 0.9 * n_flights
+    assert (res.per_flight["fuel_kg"] > 0).all()
     assert np.isfinite(res.per_flight.drop(columns="flight_id").to_numpy()).all()

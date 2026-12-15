@@ -70,15 +70,15 @@ import pandas as pd
 # ---------------------------------------------------------------------------
 
 #: Absolute global warming potential of CO2 over 100 years (W m-2 yr per kg CO2),
-#: IPCC AR6 WG1 (Forster et al., 2021, chapter 7 supplementary material, Table 7.SM.7:
-#: 0.0895 pW m-2 yr kg-1).
-AGWP100_CO2_W_M2_YR_PER_KG = 8.95e-14
+#: IPCC AR6 WGI Table 7.SM.7, corrected in the errata of 7 October 2025, p. 5.
+#: https://www.ipcc.ch/report/ar6/wg1/downloads/report/IPCC_AR6_WGI_Errata.pdf#page=5
+AGWP100_CO2_W_M2_YR_PER_KG = 0.0930e-12
 #: Earth surface area (m2).
 EARTH_SURFACE_M2 = 5.101e14
 #: Seconds in a (Julian) year.
 SECONDS_PER_YEAR = 365.25 * 24 * 3600.0
 
-#: Energy-forcing equivalent of emitting 1 kg of CO2, in joules (~1.44e9 J/kg).
+#: Energy-forcing equivalent of emitting 1 kg of CO2, in joules (~1.50e9 J/kg).
 #:
 #: CoCiP reports contrail climate impact as an *energy forcing* (EF, joules): the
 #: radiative forcing of the contrail integrated over its area and lifetime
@@ -92,7 +92,7 @@ SECONDS_PER_YEAR = 365.25 * 24 * 3600.0
 #:
 #: Uncertainty and choices, honestly:
 #: - The time horizon matters a lot. Over 20 years CO2 counts about 3.7 times
-#:   less (AGWP20 = 2.43e-14 W m-2 yr/kg, same table), which makes avoidance look much more
+#:   less (AGWP20 = 2.53e-14 W m-2 yr/kg, same table), which makes avoidance look much more
 #:   attractive. 100 years is the usual policy convention and the conservative
 #:   choice here.
 #: - No efficacy factor is applied to contrails. Contrail cirrus warms the surface
@@ -105,9 +105,9 @@ SECONDS_PER_YEAR = 365.25 * 24 * 3600.0
 #: changed without touching the code.
 CO2_EF_J_PER_KG_CO2 = AGWP100_CO2_W_M2_YR_PER_KG * EARTH_SURFACE_M2 * SECONDS_PER_YEAR
 
-#: AGWP of CO2 over 20 years, IPCC AR6 WG1 Table 7.SM.7 (0.0243 pW m-2 yr kg-1).
-AGWP20_CO2_W_M2_YR_PER_KG = 2.43e-14
-#: Energy-forcing equivalent of 1 kg of CO2 over a 20-year horizon (~3.9e8 J/kg).
+#: AGWP of CO2 over 20 years, from the same corrected table.
+AGWP20_CO2_W_M2_YR_PER_KG = 0.0253e-12
+#: Energy-forcing equivalent of 1 kg of CO2 over a 20-year horizon (~4.07e8 J/kg).
 CO2_EF20_J_PER_KG_CO2 = AGWP20_CO2_W_M2_YR_PER_KG * EARTH_SURFACE_M2 * SECONDS_PER_YEAR
 #: Efficacy of contrail cirrus (ratio of effective to plain radiative forcing,
 #: Lee et al., 2021). Passed as ``efficacy`` to :func:`plan_avoidance`, it scales the
@@ -341,8 +341,8 @@ def plan_avoidance(
     net = lambda pf: efficacy * pf["contrail_ef_J"] + co2_ef_J_per_kg_co2 * pf["co2_kg"]  # noqa: E731
     base_net = net(base_pf)
 
-    candidates = base_pf.index[base_pf["contrail_ef_J"] > ef_threshold_J]
-    candidates = [f for f in pd.unique(traj["flight_id"]) if f in set(candidates)]
+    eligible = set(base_pf.index[base_pf["contrail_ef_J"] > ef_threshold_J])
+    candidates = [f for f in pd.unique(traj["flight_id"]) if f in eligible]
 
     # Per-waypoint EF of the candidates, aligned with traj rows.
     cand_mask = traj["flight_id"].isin(candidates).to_numpy()

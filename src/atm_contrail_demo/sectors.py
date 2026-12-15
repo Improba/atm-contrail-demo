@@ -118,23 +118,39 @@ def _count_numpy(flight: np.ndarray, sector: np.ndarray, time_min: np.ndarray, b
     entered = np.ones(n, dtype=bool)  # first waypoint of a flight counts as an entry
     entered[1:] = ~same_as_prev[1:] | (sector[1:] != sector[:-1])
 
-    dt = np.zeros(n)
-    has_next = np.zeros(n, dtype=bool)
-    has_next[:-1] = flight[1:] == flight[:-1]
-    dt[:-1] = np.where(has_next[:-1], time_min[1:] - time_min[:-1], 0.0)
-
     inside = sector >= 0
     if not inside.any():
         return empty
     sec = sector[inside]
-    bins = np.floor(time_min[inside] / bin_minutes).astype(np.int64)
+    start = time_min[inside]
+    stop = time_min.copy()
+    stop[:-1] = np.where(same_as_prev[1:], time_min[1:], time_min[:-1])
+    stop = stop[inside]
+    bins = np.floor(start / bin_minutes).astype(np.int64)
+    entry = entered[inside]
+
+    # Split [start, stop) at time boundaries without inventing sector entries.
+    # Only segments that actually spill over need extra rows.
+    boundary = (bins + 1) * bin_minutes
+    duration = np.minimum(stop, boundary) - start
+    crossing = np.flatnonzero(stop > boundary)
+    if crossing.size:
+        extra = np.ceil(stop[crossing] / bin_minutes).astype(np.int64) - bins[crossing] - 1
+        idx = np.repeat(crossing, extra)
+        first = np.cumsum(extra) - extra
+        extra_bins = bins[idx] + 1 + np.arange(len(idx)) - np.repeat(first, extra)
+        extra_duration = np.minimum(stop[idx] - extra_bins * bin_minutes, bin_minutes)
+        sec = np.concatenate((sec, sec[idx]))
+        bins = np.concatenate((bins, extra_bins))
+        entry = np.concatenate((entry, np.zeros(len(idx), dtype=bool)))
+        duration = np.concatenate((duration, extra_duration))
 
     # Group waypoints by (sector, bin); np.unique sorts lexicographically.
     pairs = np.stack([sec, bins], axis=1)
     uniq, inverse = np.unique(pairs, axis=0, return_inverse=True)
     inverse = inverse.reshape(-1)
-    entries = np.bincount(inverse, weights=entered[inside], minlength=len(uniq)).astype(np.int64)
-    occupancy = np.bincount(inverse, weights=dt[inside], minlength=len(uniq))
+    entries = np.bincount(inverse, weights=entry, minlength=len(uniq)).astype(np.int64)
+    occupancy = np.bincount(inverse, weights=duration, minlength=len(uniq))
     return uniq[:, 0], uniq[:, 1], entries, occupancy
 
 
@@ -148,21 +164,27 @@ def count_load(
 
     ``traj`` follows the trajectory table contract (sorted by flight_id, time).
     Returns columns ``sector_id, hour, entries, occupancy_min`` where ``hour`` is
-    the start of the bin and bins are aligned on the Unix epoch.
+    the start of the bin and bins are aligned on the Unix epoch. Each interval
+    stays in the sector of its first waypoint and is split across time bins.
     """
     if backend not in ("auto", "cpp", "numpy"):
         raise ValueError(f"unknown backend {backend!r}")
+    if not math.isfinite(bin_minutes) or bin_minutes <= 0:
+        raise ValueError("bin_minutes must be finite and positive")
     if backend == "cpp" and _core is None:
         raise RuntimeError("C++ extension atm_contrail_demo._core is not built")
     use_cpp = _core is not None and backend in ("auto", "cpp")
 
     flight = pd.factorize(traj["flight_id"])[0].astype(np.int64)
-    if len(flight) > 1 and (np.diff(flight) < 0).any():
+    if (flight < 0).any() or (np.diff(flight) < 0).any():
         raise ValueError("trajectory must be sorted by flight_id, time")
+    times = traj["time"].to_numpy(dtype="datetime64[ns]")
+    if np.isnat(times).any() or ((flight[1:] == flight[:-1]) & (times[1:] <= times[:-1])).any():
+        raise ValueError("time must be present and strictly increasing within each flight")
     sector = grid.sector_ids(
         traj["longitude"].to_numpy(), traj["latitude"].to_numpy(), traj["altitude_ft"].to_numpy()
     )
-    time_min = traj["time"].to_numpy().astype("datetime64[ns]").astype(np.int64) / 6e10
+    time_min = times.astype(np.int64) / 6e10
 
     kernel = _core.count_sector_load if use_cpp else _count_numpy
     sec, bins, entries, occupancy = kernel(flight, sector, time_min, float(bin_minutes))
@@ -206,18 +228,23 @@ def compare(
     """Compare baseline and scenario entries against the sector capacities.
 
     A sector without capacity (no baseline traffic) gets ``default_capacity``.
-    Overload means entries > capacity.
+    When available, occupancy is reported separately. Only entries determine overload.
     """
     keys = ["sector_id", "hour"]
-    b = baseline_counts[keys + ["entries"]].rename(columns={"entries": "baseline_entries"})
-    s = scenario_counts[keys + ["entries"]].rename(columns={"entries": "scenario_entries"})
-    t = b.merge(s, on=keys, how="outer").fillna({"baseline_entries": 0, "scenario_entries": 0})
+    measures = ["entries"]
+    if "occupancy_min" in baseline_counts and "occupancy_min" in scenario_counts:
+        measures.append("occupancy_min")
+    b = baseline_counts[keys + measures].rename(columns={m: f"baseline_{m}" for m in measures})
+    s = scenario_counts[keys + measures].rename(columns={m: f"scenario_{m}" for m in measures})
+    t = b.merge(s, on=keys, how="outer").fillna(0)
     t[["baseline_entries", "scenario_entries"]] = t[["baseline_entries", "scenario_entries"]].astype(np.int64)
     t["capacity"] = t["sector_id"].map(capacity).fillna(default_capacity).astype(np.int64)
     t["baseline_overload"] = t["baseline_entries"] > t["capacity"]
     t["scenario_overload"] = t["scenario_entries"] > t["capacity"]
     t["newly_overloaded"] = t["scenario_overload"] & ~t["baseline_overload"]
     t["delta_entries"] = t["scenario_entries"] - t["baseline_entries"]
+    if "occupancy_min" in measures:
+        t["delta_occupancy_min"] = t["scenario_occupancy_min"] - t["baseline_occupancy_min"]
     t = t.sort_values(keys).reset_index(drop=True)
 
     excess_b = (t["baseline_entries"] - t["capacity"]).clip(lower=0)
@@ -233,4 +260,10 @@ def compare(
         "total_entries_scenario": int(t["scenario_entries"].sum()),
         "total_entries_delta": int(t["delta_entries"].sum()),
     }
+    if "occupancy_min" in measures:
+        summary.update(
+            total_occupancy_min_baseline=float(t["baseline_occupancy_min"].sum()),
+            total_occupancy_min_scenario=float(t["scenario_occupancy_min"].sum()),
+            total_occupancy_min_delta=float(t["delta_occupancy_min"].sum()),
+        )
     return Comparison(table=t, summary=summary)

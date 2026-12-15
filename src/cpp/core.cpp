@@ -13,7 +13,7 @@
 //                   counts as an entry when it is inside a sector).
 //   occupancy_min - flight-minutes spent in the sector. The interval between a
 //                   waypoint and the next one of the same flight is credited
-//                   to the sector and the bin of the earlier waypoint.
+//                   to the earlier sector and split across the bins it overlaps.
 //
 // The NumPy reference implementation in sectors.py follows exactly the same
 // rules, and the test-suite checks that both give identical results.
@@ -59,7 +59,7 @@ using Cells = std::unordered_map<CellKey, CellValue, CellKeyHash>;
 template <typename T>
 using Array = py::array_t<T, py::array::c_style | py::array::forcecast>;
 
-// Accumulate entries and occupancy over all waypoints (single pass, O(n)).
+// One pass over waypoints and crossed time boundaries.
 Cells accumulate(const std::int64_t* flight, const std::int64_t* sector, const double* time,
                  std::size_t n, double bin_minutes) {
     Cells cells;
@@ -75,8 +75,17 @@ Cells accumulate(const std::int64_t* flight, const std::int64_t* sector, const d
         const bool first_of_flight = (i == 0) || flight[i - 1] != flight[i];
         if (first_of_flight || sector[i - 1] != sector[i]) ++cell.entries;
 
-        // Occupancy: time until the next waypoint of the same flight.
-        if (i + 1 < n && flight[i + 1] == flight[i]) cell.occupancy_min += time[i + 1] - time[i];
+        if (i + 1 == n || flight[i + 1] != flight[i]) continue;
+        const double stop = time[i + 1];
+        const double boundary = (key.bin + 1) * bin_minutes;
+        cell.occupancy_min += std::min(stop, boundary) - time[i];
+        if (stop <= boundary) continue;
+
+        // [start, stop) contributes no time to a bin beginning at stop.
+        const auto end = static_cast<std::int64_t>(std::ceil(stop / bin_minutes));
+        for (auto bin = key.bin + 1; bin < end; ++bin) {
+            cells[{sector[i], bin}].occupancy_min += std::min(stop - bin * bin_minutes, bin_minutes);
+        }
     }
     return cells;
 }
@@ -110,7 +119,8 @@ py::tuple count_sector_load(const Array<std::int64_t>& flight, const Array<std::
         throw std::invalid_argument("flight, sector and time must be 1-D arrays");
     if (flight.size() != sector.size() || flight.size() != time.size())
         throw std::invalid_argument("flight, sector and time must have the same length");
-    if (!(bin_minutes > 0.0)) throw std::invalid_argument("bin_minutes must be positive");
+    if (!std::isfinite(bin_minutes) || bin_minutes <= 0.0)
+        throw std::invalid_argument("bin_minutes must be finite and positive");
 
     Cells cells;
     {

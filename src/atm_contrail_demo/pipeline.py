@@ -5,17 +5,20 @@ from __future__ import annotations
 import json
 import logging
 import math
+import platform
 import time
 from dataclasses import asdict, dataclass, field
+from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from pycontrails.physics import units
 
 from . import contrails
-from .avoidance import AvoidanceResult, plan_avoidance
+from .avoidance import CO2_EF20_J_PER_KG_CO2, AvoidanceResult, plan_avoidance
 from .config import Scenario
-from .met import load_era5, synthetic_met
+from .met import DEFAULT_MARGIN_DEG, default_humidity_scaling, load_era5, synthetic_met
 from .sectors import (
     Comparison,
     SectorGrid,
@@ -109,55 +112,65 @@ def run(
 
     ``light=True`` is a quick version for a first look: only flights departing between
     LIGHT_DEPARTURES (UTC) are kept and contrails are followed for LIGHT_MAX_AGE instead
-    of 12 h, so about 11 hours of weather are needed instead of about 40. Night-time
-    contrails, the ones that warm, are kept.
+    of 12 h, so about 11 hours of weather are needed instead of about 40.
     """
     if weather not in ("era5", "synthetic"):
         raise ValueError(f"unknown weather {weather!r}")
+    if (met is None) != (rad is None):
+        raise ValueError("met and rad must be supplied together")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     timings: dict[str, float] = {}
     tic = time.perf_counter()
 
     # 1. Traffic
+    traffic_source = "generated" if traffic is None else "given"
     if traffic is None:
+        if scenario.n_flights <= 0:
+            raise ValueError("n_flights must be positive")
         traffic = generate_traffic(scenario)
     if light:
         traffic = _evening_only(traffic)
+    if traffic.empty:
+        raise ValueError("No departures between 17:00 and 21:00 UTC" if light else "Empty traffic")
     max_age = LIGHT_MAX_AGE if light else np.timedelta64(12, "h")
     tic = _step(timings, "traffic", tic, progress)
 
     # 2. Weather
     weather_used = "given"
-    if met is None or rad is None:
+    if met is None:
         bbox, end = weather_window(traffic)
+        start = traffic["time"].min().floor("h")
+        pad = pd.Timedelta(max_age)
         if weather == "era5":
-            if light:
-                met, rad = load_era5(
-                    traffic["time"].min().floor("h"),
-                    end,
-                    bbox,
-                    cache_dir,
-                    pad_after=pd.Timedelta(LIGHT_MAX_AGE),
-                )
-            else:
-                met, rad = load_era5(scenario.start, end, bbox, cache_dir)
+            met, rad = load_era5(start, end, bbox, cache_dir, pad_after=pad)
         else:
-            first = scenario.start - pd.Timedelta(hours=1)
-            hours = int((end - first) / pd.Timedelta(hours=1)) + 13
-            met, rad = synthetic_met(first, hours=hours)
+            # Cover entire routes, including airports outside the sector grid.
+            first = start - pd.Timedelta(hours=1)
+            hours = int((end + pad - first) / pd.Timedelta(hours=1)) + 1
+            west, east, south, north = bbox
+            margin = DEFAULT_MARGIN_DEG
+            met, rad = synthetic_met(
+                first, hours=hours,
+                longitudes=np.arange(max(-180, west - margin), min(179, east + margin) + 1),
+                latitudes=np.arange(max(-90, south - margin), min(90, north + margin) + 1),
+            )
         weather_used = weather
+    settings = _run_settings(traffic, traffic_source, light, max_age, met)
     tic = _step(timings, "weather", tic, progress)
 
     # 3. Baseline contrails
-    baseline = contrails.evaluate(traffic, met, rad, max_age=max_age)
+    def evaluate(table):
+        return contrails.evaluate(table, met, rad, max_age=max_age, strict=True)
+
+    baseline = evaluate(traffic)
     tic = _step(timings, "contrails_baseline", tic, progress)
 
     # 4. Avoidance
     avoid = plan_avoidance(
         traffic,
         baseline,
-        evaluator=lambda t: contrails.evaluate(t, met, rad, max_age=max_age),
+        evaluator=evaluate,
         offsets_ft=scenario.offsets_ft,
     )
     tic = _step(timings, "avoidance", tic, progress)
@@ -200,6 +213,7 @@ def run(
     summary = _summary(
         scenario, traffic, baseline, avoid, grid, comparison, timings, weather_used
     )
+    summary["run_settings"] = settings
     result = RunResult(
         scenario=scenario,
         traffic=traffic,
@@ -220,9 +234,7 @@ def run(
     # reusing the option evaluations of step 4 (no new contrail model run).
     from .sensitivity import run_sensitivity, summarise
 
-    sens = run_sensitivity(
-        result, evaluator=lambda t: contrails.evaluate(t, met, rad, max_age=max_age)
-    )
+    sens = run_sensitivity(result, evaluator=evaluate)
     sens.to_csv(files["sensitivity"], index=False)
     summary["sensitivity"] = summarise(sens)
     tic = _step(timings, "sensitivity", tic, progress)
@@ -234,6 +246,32 @@ def run(
     summary["timings_s"] = dict(timings)
     files["summary"].write_text(json.dumps(summary, indent=2, default=_json_default))
     return result
+
+
+def _run_settings(traffic, traffic_source, light, max_age, met) -> dict:
+    """Record actual model inputs, including choices absent from Scenario."""
+    data = met.data
+    pressure = units.ft_to_pl(traffic["altitude_ft"].to_numpy())
+    segment = traffic["flight_id"].eq(traffic["flight_id"].shift(-1)).fillna(False)
+    return {
+        "traffic_source": traffic_source,
+        "light": light,
+        "max_age_hours": int(max_age / np.timedelta64(1, "h")),
+        "met_start_utc": str(pd.Timestamp(data.time.values.min())),
+        "met_end_utc": str(pd.Timestamp(data.time.values.max())),
+        "longitude_deg": [float(data.longitude.min()), float(data.longitude.max())],
+        "latitude_deg": [float(data.latitude.min()), float(data.latitude.max())],
+        "pressure_levels_hpa": data.level.values.tolist(),
+        "humidity_scaling": default_humidity_scaling(met).description,
+        "fuel_below_grid": "ISA temperature, zero wind",
+        "baseline_segments": int(segment.sum()),
+        "baseline_segments_below_grid": int((segment & (pressure > float(data.level.max()))).sum()),
+        "co2_ef20_J_per_kg_co2": CO2_EF20_J_PER_KG_CO2,
+        "versions": {
+            "python": platform.python_version(),
+            **{name: version(name) for name in ("pycontrails", "numpy", "pandas", "xarray", "scipy")},
+        },
+    }
 
 
 def _json_default(obj):

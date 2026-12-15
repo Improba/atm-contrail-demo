@@ -114,10 +114,10 @@ table.sens td.na{color:var(--soft)}
 
 
 def _pj(joules: float, signed: bool = False) -> str:
-    """Joules as petajoules (1 PJ = 1e15 J), one decimal."""
+    """Petajoules with extra precision for small samples."""
     v = joules / 1e15
-    if abs(v) < 0.05 and v != 0:
-        return f"{v:+.3f} PJ" if signed else f"{v:.3f} PJ"
+    if 0 < abs(v) < 1:
+        return f"{v:+.3g} PJ" if signed else f"{v:.3g} PJ"
     return f"{v:+.1f} PJ" if signed else f"{v:.1f} PJ"
 
 
@@ -477,6 +477,31 @@ def _pj_abs(joules: float) -> str:
     return _pj(abs(joules))
 
 
+def _fixed_plan_table(metric: list[dict], moved: int) -> str:
+    """Compare plans under the same metric within each row."""
+    if not moved:
+        return ""
+    rows = "".join(
+        f"<tr><td>{html.escape(case['label'])}</td>"
+        f"<td>{case['net_change_J'] / 1e12:+.5g}</td>"
+        f"<td>{case['fixed_plan_net_change_J'] / 1e12:+.5g}</td>"
+        f"<td>{int(case['fixed_plan_worse_flights']):,} / {moved:,}</td></tr>"
+        for case in metric
+    )
+    return f"""
+<h3>Do the same moves still help?</h3>
+<div class="prose"><p>The planner can always keep the original altitude, so choosing
+again for each metric cannot raise its modelled cost. For a separate check, we keep
+the {_n(moved)} moves from the main plan and change only the climate weights.
+Each row compares both plans with the original traffic using the same weights.
+Negative values indicate a lower climate cost. The final column counts moves that
+increase the cost of the individual flight.</p></div>
+<table class="sens"><tr><th>Climate metric</th><th>Re-optimised change (TJ)</th>
+<th>Fixed plan change (TJ)</th><th>Worse than baseline</th></tr>{rows}</table>
+<p class="note">These scenarios use the same weather and model predictions.
+They do not measure forecast error or statistical confidence.</p>"""
+
+
 # ---------------------------------------------------------------------------
 # Robustness
 # ---------------------------------------------------------------------------
@@ -506,7 +531,7 @@ def robustness(s: dict) -> str:
             note = {
                 "climate metric": "climate metric: changes which flights are moved",
                 "capacity rule": "capacity rule: same moved flights, other capacities",
-                "sector geometry": "sector geometry: same moved flights, other sectors (P95 × 1.1)",
+                "sector geometry": "sector geometry, using the main capacity rule",
             }.get(group, group)
             rows.append(f'<tr class="grp"><td colspan="8">{html.escape(note)}</td></tr>')
         cls = ' class="main"' if c["main"] else ""
@@ -514,14 +539,14 @@ def robustness(s: dict) -> str:
             f"<tr{cls}><td>{html.escape(c['label'])}</td>"
             + cell(c["n_rerouted"], lambda v: f"{int(v):,}")
             + cell(c["warming_ef_removed_J"], _pj)
-            + cell(c["extra_fuel_pct"], lambda v: f"{v:+.2f}%")
-            + cell(c["net_change_pct"], lambda v: f"{v:+.0f}%")
+            + cell(c["extra_fuel_pct"], lambda v: f"{v:+.3f}%")
+            + cell(c["net_change_pct"], lambda v: f"{v:+.2f}%")
             + f"<td>{int(c['overloaded_baseline']):,} → {int(c['overloaded_avoidance']):,}</td>"
             + f"<td>{int(c['newly_overloaded']):,}</td><td>{int(c['newly_overloaded_busy']):,}</td></tr>"
         )
     table = (
         '<table class="sens"><tr><th>Case</th><th>Flights moved</th>'
-        "<th>Warming contrail forcing removed</th><th>Extra fuel</th>"
+        "<th>Warming contrail forcing removed</th><th>Fuel change</th>"
         "<th>Net climate change</th><th>Overloaded sector-hours, before → after</th>"
         f"<th>Newly overloaded</th><th>… in busy sectors (≥ {busy}/h)</th></tr>"
         + "".join(rows) + "</table>"
@@ -530,23 +555,22 @@ def robustness(s: dict) -> str:
     metric = [c for c in cases if c["group"] == "climate metric"]
     network = [c for c in cases if c["group"] != "climate metric"]
     if f["rerouted"] or any(c["n_rerouted"] for c in metric):
-        nets = [c["net_change_pct"] for c in metric]
+        nets = [c["net_change_J"] for c in metric]
         all_down = all(v < 0 for v in nets)
-        fuel_max = max(c["extra_fuel_pct"] for c in metric)
         removed = [c["warming_ef_removed_J"] for c in metric]
         share = (fmt_range(100 * min(removed) / f["warm0"], 100 * max(removed) / f["warm0"], "{:.0f}", "%")
                  if f["warm0"] else "")
         p1 = (
             f"<b>What changes with the climate metric.</b> The rule that decides whether a move is worth "
             f"its extra CO₂ changes the number of flights moved ({fmt_range(*rg['n_rerouted'])}) and the "
-            f"net climate change of the day ({fmt_range(*rg['net_change_pct'], '{:+.0f}', '%')}). Counting CO₂ "
+            f"net climate change of the sample ({fmt_range(*rg['net_change_pct'], '{:+.2f}', '%')}). Counting CO₂ "
             f"over 20 years instead of 100 makes avoidance more attractive; applying the contrail efficacy "
             f"of 0.42 (<a href=\"#ref-lee\">Lee et al., 2021</a>) cuts the weight of contrails by more than half, so fewer "
             f"moves pay off and the net gain shrinks."
         )
         p2 = (
             f"<b>What stays.</b> In every metric case avoidance removes {share} of the warming contrail "
-            f"forcing for at most {fuel_max:+.2f}% fuel"
+            f"forcing. Fuel changes by {fmt_range(*rg['extra_fuel_pct'], '{:+.3f}', '%')}"
             + (", and the net climate effect of the day is a reduction." if all_down else
                ", but the net climate effect is not a reduction in every case.")
         )
@@ -584,6 +608,7 @@ everything else; the main case is in bold. Climate figures use the same candidat
 same contrail model results, only the decision rule changes.</p></div>
 {table}
 <div class="prose">{paras}</div>
+{_fixed_plan_table(metric, f['rerouted'])}
 """
 
 
@@ -598,8 +623,8 @@ def how_it_works(s: dict) -> str:
         avoid_run = (
             f"In this run, {_n(f['rerouted'])} flights ({f['share']:.1f}% of the traffic) were moved. "
             f"They removed {_pj(f['warm_removed'])} of warming contrail forcing ({f['warm_pct']:.0f}% of the "
-            f"{_pj(f['warm0'])} of the day's warming contrails) for {f['dfuel_t']:+,.1f} t of fuel "
-            f"({f['dfuel_pct']:+.2f}% of the day's fuel burn)."
+            f"{_pj(f['warm0'])} from warming flights). Fuel burn changed by {f['dfuel_t'] * 1000:+,.1f} kg "
+            f"({f['dfuel_pct']:+.3f}% of baseline fuel burn)."
         )
         if rg:
             avoid_run += (
@@ -607,12 +632,11 @@ def how_it_works(s: dict) -> str:
                 f"{fmt_range(*rg['n_rerouted'])} flights would be moved."
             )
         net_run = (
-            f"For the whole day, the total climate cost (contrails + CO₂, 100-year horizon) goes from "
-            f"{_pj(f['net0'])} to {_pj(f['net1'])} ({f['net_pct']:+.0f}%)"
-            + (f"; across the four climate metrics tried, the change ranges from "
-               f"{fmt_range(*rg['net_change_pct'], '{:+.0f}', '%')}" if rg else "")
-            + f". The extra fuel weighs {_pj(f['dco2_ef'])} in CO₂ terms: small next to the contrail "
-            "forcing avoided."
+            f"For this sample, the total climate cost (contrails + CO₂, 100-year horizon) goes from "
+            f"{_pj(f['net0'])} to {_pj(f['net1'])} ({f['net_pct']:+.2f}%)"
+            + (f". Across the four climate metrics the change ranges from "
+               f"{fmt_range(*rg['net_change_pct'], '{:+.2f}', '%')}" if rg else "")
+            + f". The change in fuel contributes {_pj(f['dco2_ef'], True)} in CO₂ terms."
         )
         network_run = (
             f"In this run the moved flights add {f['d_entries']:+,} sector entries in total, and the number "
@@ -722,7 +746,7 @@ cooling options, which is why the day's net contrail forcing (warming minus cool
 report therefore quotes the warming forcing removed, which does not depend on that offset.</p>
 
 <h3><span class="n">5</span>Why the network matters</h3>
-<p>Research on contrail avoidance has so far optimised flights one at a time. But a flight that
+<p>The planner in this demo optimises flights one at a time. A flight that
 leaves its level does not disappear: it enters other sectors, at other levels, at the same time
 as the traffic already planned there. ISSRs are large and the weather is the same for everyone, so
 on a humid day many flights tend to escape the same layer in the same direction, and the layers
@@ -748,6 +772,12 @@ def _app_header(letter: str, title: str, cls: str = "") -> str:
 
 
 def _appendix_a(s: dict) -> str:
+    settings = s["run_settings"]
+    humidity = (
+        "The synthetic field prescribes humidity directly. No bias correction is applied."
+        if settings["humidity_scaling"]["name"] == "constant_scale"
+        else "This run uses histogram matching with the ERA5 model-level reference tables."
+    )
     return f"""
 <section class="appendix">{_app_header("A", "Contrail model")}
 <div class="prose">
@@ -786,7 +816,7 @@ content are evaluated at the end of this phase. A contrail is kept as <b>initial
 only if ice remains, which in practice requires ice-supersaturated air (RHi &gt; 100 %).</p>
 
 <h4>A.4 Gaussian plume evolution</h4>
-<p>Each contrail segment is then advected with the ERA5 wind (horizontally and vertically) in
+<p>Each contrail segment is then advected with the model wind (horizontally and vertically) in
 time steps of 30 minutes. Its cross-section is a Gaussian plume described by the covariance
 matrix (σ<sub>yy</sub>, σ<sub>zz</sub>, σ<sub>yz</sub>), with width √(8σ<sub>yy</sub>) and depth √(8σ<sub>zz</sub>), which grows
 under turbulent diffusion (diffusivities D<sub>h</sub>, D<sub>v</sub>) and vertical wind shear s:</p>
@@ -818,21 +848,21 @@ RF′ = RF<sub>LW</sub> + RF<sub>SW</sub>
 an order of magnitude, a single persistent contrail reaches 10¹² to 10¹⁴ J.</p>
 
 <h4>A.7 Humidity correction</h4>
+<p><b>{humidity}</b></p>
 <p>ERA5, like other weather models, underestimates ice supersaturation at cruise levels: its
 relative humidity over ice clusters just below 100 % and rarely reaches the values measured in
 flight. Without correction CoCiP would predict too few persistent contrails. Following the
 IAGOS-calibrated approach of <a href="#ref-teoh2022">Teoh et al. (2022)</a> (refined globally by
 <a href="#ref-teoh2024">Teoh et al., 2024</a>), the ERA5 RHi is corrected so that its statistical
-distribution matches that measured by instruments on board IAGOS airliners. This demo uses the
+distribution matches that measured by instruments on board IAGOS airliners. ERA5 runs use the
 pycontrails <i>histogram matching</i> variant: each ERA5 RHi value is replaced by the IAGOS value of
 the same quantile, using the reference tables for ERA5 model-level data. Teoh et al. (2022) used a
 two-coefficient parametric form of the same idea.</p>
 
 <h4>A.8 Maximum age and weather window</h4>
-<p>pycontrails follows contrails for up to 20 hours by default. This demo stops them at 12 hours
-(4 hours in the <code>--light</code> mode) and loads weather up to 12 hours after the last flight.
-Most of a contrail's energy forcing is realised in its first hours, so this truncation slightly
-underestimates long-lived contrails, for the baseline and the alternatives alike.</p>
+<p>This run follows contrails for up to {settings['max_age_hours']} hours.
+The meteorological grid spans {settings['met_start_utc']} to {settings['met_end_utc']} UTC.
+Time and domain limits can truncate the forcing of long-lived contrails in both scenarios.</p>
 </div></section>
 """
 
@@ -851,8 +881,10 @@ To compare them, the CO₂ emitted is converted to an equivalent energy forcing 
 over a time horizon H, in W m⁻² yr kg⁻¹. Multiplying by the Earth's surface and the number of
 seconds in a year gives joules per kilogram:</p>
 <div class="eq">EF<sub>CO₂</sub> per kg = AGWP<sub>H</sub> × A<sub>Earth</sub> × s<sub>yr</sub>
- = 0.0895 × 10⁻¹² × 5.101 × 10¹⁴ m² × 3.156 × 10⁷ s ≈ {k100:.3e} J/kg CO₂
-<span class="w">AGWP₁₀₀ of CO₂ = 0.0895 pW m⁻² yr kg⁻¹ (IPCC AR6 WG1, Table 7.SM.7). With {CO2_PER_KG_FUEL} kg CO₂ per kg of fuel: ≈ {k100 * CO2_PER_KG_FUEL:.2e} J per kg of fuel.</span></div>
+ = {AGWP100_CO2_W_M2_YR_PER_KG * 1e12:.4f} × 10⁻¹² × 5.101 × 10¹⁴ m² × 3.156 × 10⁷ s ≈ {k100:.3e} J/kg CO₂
+<span class="w">AGWP₁₀₀ of CO₂ = {AGWP100_CO2_W_M2_YR_PER_KG * 1e12:.4f} pW m⁻² yr kg⁻¹
+(<a href="#ref-ipcc">IPCC AR6 WGI, corrected Table 7.SM.7</a>).
+With {CO2_PER_KG_FUEL} kg CO₂ per kg of fuel this gives ≈ {k100 * CO2_PER_KG_FUEL:.2e} J per kg of fuel.</span></div>
 <p>The climate cost of a flight, used by the planner, is then</p>
 <div class="eq">C = EF<sub>contrail</sub> + {CO2_PER_KG_FUEL} × m<sub>fuel</sub> × EF<sub>CO₂</sub> per kg</div>
 <p><a href="#ref-borella">Borella et al. (2024)</a> show that converting contrail EF this way is
@@ -862,11 +894,10 @@ GWP₁₀₀-style comparison. In this run the CO₂ of the day's {f['fuel0_t']:
 
 <h4>Sensitivity to the time horizon</h4>
 <p>The choice of H is a value judgement, not a physical constant. Over 20 years
-(AGWP₂₀ = 0.0243 pW m⁻² yr kg⁻¹, same table), 1 kg of CO₂ is worth {k20:.2e} J, about
+(AGWP₂₀ = {AGWP20_CO2_W_M2_YR_PER_KG * 1e12:.4f} pW m⁻² yr kg⁻¹, same table), 1 kg of CO₂ is worth {k20:.2e} J, about
 {k100 / k20:.1f} times less. The CO₂ of the day would then weigh {_pj(co2_20)} instead of
-{_pj(f['co2_ef0'])}, contrails would dominate the total even more, and flights with a smaller contrail
-or a larger fuel penalty would become worth moving. GWP₁₀₀ is the usual policy convention and the
-conservative choice for avoidance.</p>
+{_pj(f['co2_ef0'])}. With less weight on fuel, a smaller reduction in contrail
+forcing can justify the same fuel penalty.</p>
 
 <h4>Efficacy</h4>
 <p>One watt per square metre of contrail forcing warms the surface less than one watt of CO₂
@@ -900,8 +931,7 @@ climbing and 1,500 ft/min when descending. Ramps must fit inside the cruise; the
 needed and the option is dropped if nothing is left. Options above the type's certified ceiling
 ({ceilings}; FL410 for other types) or below FL250 are dropped.</li>
 <li><b>Batch evaluation.</b> For each offset, all candidates that can use it are shifted together
-and evaluated in one CoCiP run (four runs in total). Flights do not interact in CoCiP, so the
-result per flight is the same as flight-by-flight evaluation, at a fraction of the cost.</li>
+and evaluated in one CoCiP run. The model assumes independent flights.</li>
 <li><b>Decision.</b> Each flight keeps the option with the lowest climate cost C
 (<a href="#appendix-b">appendix B</a>), or its original profile if no option beats it.</li>
 </ol>
@@ -911,7 +941,7 @@ result per flight is the same as flight-by-flight evaluation, at a fraction of t
     for offset in {offsets}:
         if not (FL250 &lt;= cruise + offset &lt;= ceiling(type)): continue
         profile[offset] = trapezoid(window, offset, climb=1000, descent=1500)
-for offset in offsets:                                   # 4 batched model runs
+for offset in offsets:                                   # one batch per feasible offset
     result[offset] = CoCiP + PS(all profiles with this offset)
 for flight in candidates:
     best = argmin over {{baseline}} ∪ options of  EF_contrail + 3.16 · fuel · EF_CO2/kg
@@ -987,7 +1017,8 @@ FL{sc['fl_min']} to FL{sc['fl_max']}) is cut into cells of {sc['cell_deg']}° ×
 {sc['layer_fl']} flight levels ({layers}): {_n(sec['n_sectors'])} sectors. Their identifier is</p>
 <div class="eq">id = (layer × n<sub>lat</sub> + i<sub>lat</sub>) × n<sub>lon</sub> + i<sub>lon</sub>,
  &nbsp; i = ⌊(x − x<sub>min</sub>) / cell⌋
-<span class="w">A position outside the volume gets −1 and is not counted.</span></div>
+<span class="w">Bounds are inclusive at the bottom and exclusive at the top.
+A position at FL{sc['fl_max']} or above gets −1 and is outside the count.</span></div>
 <p>Cruise levels FL330 to FL390 fall in the two upper layers, so a 2,000 ft or 4,000 ft change
 often moves a flight to another layer, hence another sector.</p>
 
@@ -996,15 +1027,20 @@ often moves a flight to another layer, hence another sector.</p>
 <li><b>Entries</b> of a sector in an hour: the number of waypoints in the sector, during that hour,
 whose previous waypoint (same flight) was in another sector or outside; the first waypoint of a
 flight counts as an entry if it is inside. This is the usual "entry count" of capacity planning.</li>
-<li><b>Occupancy</b>: flight-minutes spent in the sector; each one-minute interval is credited to the
-sector and hour of its first waypoint.</li>
+<li><b>Occupancy</b> counts flight-minutes in the sector of the first waypoint of each segment.
+Intervals crossing an hour boundary are split between hours without adding entries.</li>
 </ul>
+<p>In-grid occupancy changes from {sec['total_occupancy_min_baseline']:,.1f} to
+{sec['total_occupancy_min_scenario']:,.1f} flight-minutes
+({sec['total_occupancy_min_delta']:+,.1f}). Flight times are fixed, so a change in this total
+reflects time shifted across the vertical limits of the grid. It does not represent
+time saved or lost in flight.</p>
 
 <h4>Capacity and overload</h4>
 <div class="eq">capacity = max(1, ⌈ P{sc['capacity_percentile']:g}(baseline hourly entries of the sector) × {sc['capacity_factor']:g} ⌉)
 <span class="w">The percentile runs over the hours in which the sector has traffic. A sector-hour is overloaded when entries &gt; capacity. A sector with no baseline traffic gets a capacity of 1.</span></div>
-<p>By construction, roughly 5 % of the busiest sector-hours of the baseline sit near or just above
-capacity: capacities say where load grows, not where a real control team would refuse it. The
+<p>The multiplier and rounding mean the percentile alone does not determine the share of overloads.
+These capacities are illustrative. The
 comparison reports, for every sector-hour, baseline and avoidance entries, and counts the
 <b>newly overloaded</b> sector-hours (over capacity with avoidance, not in the baseline) and the
 <b>resolved</b> ones (the reverse).</p>
@@ -1012,12 +1048,11 @@ comparison reports, for every sector-hour, baseline and avoidance entries, and c
 <h4>C++ kernel</h4>
 <p>Counting is the hot loop of a network study, so it is written in C++17 and exposed to Python
 with pybind11. The kernel takes three flat arrays sorted by flight then time (flight index, sector
-id, time in minutes), makes a single O(n) pass, accumulates entries and occupancy in a hash map keyed
+id, time in minutes), visits each waypoint and crossed time boundary, accumulates entries and occupancy in a hash map keyed
 by (sector, hour), releases the Python interpreter lock during the loop, and returns arrays sorted
 by (sector, hour). A NumPy implementation with exactly the same rules is kept as a fallback and as
 the reference: the tests require identical results on 120,000 random waypoints, for one-hour and
-15-minute bins. On the {_n(s.get('n_waypoints', 0))} waypoints of the full day the kernel runs in about
-2 ms, a few tens of times faster than the NumPy reference.{timing}</p>
+15-minute bins.{timing}</p>
 </div></section>
 """
 
@@ -1042,27 +1077,27 @@ def _appendix_f(s: dict) -> str:
     return f"""
 <section class="appendix">{_app_header("F", "Data and outputs", "y")}
 <div class="prose">
-<h4>Weather: ERA5</h4>
+<h4>Weather for ERA5 runs</h4>
 <p>ERA5 is the fifth-generation global reanalysis of ECMWF (<a href="#ref-hersbach">Hersbach et al.,
 2020</a>): hourly, 0.25° (about 28 km) horizontal resolution, produced by assimilating observations
 into a weather model. It is read directly from the public, analysis-ready ARCO-ERA5 copy on Google
 Cloud Storage (no account needed). Used: temperature, specific humidity, wind components, vertical
 velocity and cloud ice water content on the 9 pressure levels from 150 to 450 hPa (about FL210 to
 FL450), plus the top-of-atmosphere net solar and thermal radiation. Data are cropped to the traffic
-area plus a 5° margin, from one hour before the first flight to 12 hours after the last, and cached
+area plus a 5° margin, from one hour before the first departure to the last arrival plus the contrail age limit, and cached
 locally one hour at a time.</p>
 
 <h4>Outputs of a run</h4>
 <ul>
-<li><code>report.html</code>: this report, a single self-contained file.</li>
-<li><code>summary.json</code>: all key figures, step timings and the sensitivity ranges.</li>
-<li><code>sensitivity.csv</code>: one row per sensitivity case (climate metric, capacity rule,
-sector geometry): flights moved, warming contrail forcing removed, extra fuel, net climate change,
-overloaded and newly overloaded sector-hours.</li>
+<li><code>report.html</code> contains this report. Interactive figures require network access.</li>
+<li><code>summary.json</code> includes key figures, timings, model settings, library versions and sensitivity ranges.</li>
+<li><code>sensitivity.csv</code> reports the metric, capacity and geometry cases. Metric rows
+include changes in joules for the re-optimised and fixed plans, and the number of moves
+that increase individual climate cost under the new weights.</li>
 <li><code>decisions.csv</code>: one row per candidate flight: chosen offset, window, EF and fuel before
 and after, climate cost before and after.</li>
-<li><code>sector_comparison.csv</code>: one row per sector-hour: entries in both scenarios, capacity,
-overload flags.</li>
+<li><code>sector_comparison.csv</code> lists entries, occupancy in flight-minutes, capacity
+and overload flags for each active sector-hour.</li>
 <li><code>baseline.so6</code>, <code>avoidance.so6</code>: both traffic samples in the SO6 segment format.</li>
 </ul>
 
@@ -1070,7 +1105,7 @@ overload flags.</li>
 <p>SO6 is the flat text format of trajectory segments read by network simulation tools: one line per
 segment between two consecutive points, 20 blank-separated fields. Trajectories are thinned to one
 point per minute while keeping every change of vertical phase, so level changes stay exact. The
-export reads back to the same trajectories (tested).</p>
+export rounds to whole seconds and flight levels. Points in a common rounded second are merged.</p>
 <table class="plain"><tr><th>Field</th><th>Content</th><th>Format</th></tr>{rows}</table>
 <p class="note">Conventions not fixed by public sources (sign of west longitudes, synthetic point
 names, the climb/descent threshold) are documented in <code>so6.py</code>.</p>
@@ -1177,7 +1212,8 @@ _REFERENCES = [
      "forcing for 2000 to 2018. <i>Atmospheric Environment</i> 244, 117834."),
     ("ipcc", "IPCC (2021). Climate Change 2021: The Physical Science Basis. Working Group I contribution "
      "to the Sixth Assessment Report, Chapter 7 (Forster et al.) and supplementary material, "
-     "Table 7.SM.7."),
+     'Table 7.SM.7, corrected in the <a href="https://www.ipcc.ch/report/ar6/wg1/downloads/report/'
+     'IPCC_AR6_WGI_Errata.pdf#page=5">7 October 2025 errata, p. 5</a>.'),
     ("hersbach", "Hersbach, H. et al. (2020). The ERA5 global reanalysis. <i>Quarterly Journal of the "
      "Royal Meteorological Society</i> 146, 1999–2049. doi:10.1002/qj.3803"),
     ("teoh2022", "Teoh, R. et al. (2022). Aviation contrail climate effects in the North Atlantic from "

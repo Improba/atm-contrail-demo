@@ -1,7 +1,5 @@
 """Tests for sector counting (C++ kernel and NumPy reference), capacities, overloads."""
 
-import time
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -88,6 +86,38 @@ def test_crossing_bins(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_split_occupancy_across_midnight_and_sector_change(backend):
+    a, b = (0.5, 40.5), (1.5, 40.5)
+    traj = make_traj({"F1": [(1439.5, *a, 35000), (1440.5, *b, 35000), (1441, *b, 35000)]})
+    out = count_load(traj, GRID, backend=backend)
+    assert get(out, sid(*a), 1380).entries == 1
+    assert get(out, sid(*a), 1440).entries == 0
+    assert get(out, sid(*b), 1440).entries == 1
+    np.testing.assert_allclose(out.occupancy_min, [0.5, 0.5, 0.5])
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_split_over_many_bins_stops_on_exact_boundary(backend):
+    traj = make_traj({"F1": [(14, 0.5, 40.5, 35000), (60, 0.5, 40.5, 20000)]})
+    out = count_load(traj, GRID, bin_minutes=15, backend=backend)
+    assert out.entries.tolist() == [1, 0, 0, 0]
+    np.testing.assert_allclose(out.occupancy_min, [1, 15, 15, 15])
+    assert out.occupancy_min.sum() == pytest.approx(46)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_invalid_times_and_bins(backend):
+    traj = make_traj({"F1": [(2, 0.5, 40.5, 35000), (3, 0.5, 40.5, 35000)]})
+    for width in (0, -1, np.nan, np.inf):
+        with pytest.raises(ValueError, match="bin_minutes"):
+            count_load(traj, GRID, width, backend=backend)
+    for time in (T0, traj.time.iloc[0], pd.NaT):
+        traj.loc[1, "time"] = time
+        with pytest.raises(ValueError, match="strictly increasing"):
+            count_load(traj, GRID, backend=backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_vertical_band_and_outside(backend):
     p = (0.5, 40.5)
     traj = make_traj({
@@ -150,16 +180,20 @@ def test_cpp_equals_numpy_on_random_data(bin_minutes):
     assert a.entries.sum() > 0 and a.occupancy_min.sum() > 0
 
 
-@pytest.mark.skipif(not sectors.cpp_available(), reason="C++ extension not built")
-def test_timing_note():
-    traj = random_traj(5000, 60, seed=2)  # 300k waypoints
-    t = {}
-    for backend in ("cpp", "numpy"):
-        s = time.perf_counter()
-        count_load(traj, GRID, backend=backend)
-        t[backend] = time.perf_counter() - s
-    print(f"\n[timing] {len(traj)} waypoints: cpp {t['cpp']:.3f}s, numpy {t['numpy']:.3f}s, "
-          f"speed-up x{t['numpy'] / t['cpp']:.1f} (includes shared pandas/sector-id preparation)")
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("width", [60, 15, 2.5])
+def test_irregular_intervals_conserve_in_grid_time(backend, width):
+    # Across midnight, then outside for 2.5 minutes, then back in the same sector.
+    p = (0.5, 40.5, 35000)
+    traj = make_traj({
+        "A": [(1439.25, *p), (1444.5, *p), (1445, 0.5, 40.5, 29000),
+              (1447.5, *p), (1510.25, *p)],
+        "B": [(1440, *p), (1440.5, *p)],
+    })
+    counts = count_load(traj, GRID, bin_minutes=width, backend=backend)
+    assert counts.entries.sum() == 3
+    assert counts.occupancy_min.sum() == pytest.approx(5.75 + 62.75 + 0.5)
+    assert counts.iloc[0].occupancy_min == pytest.approx(0.75)
 
 
 def test_auto_backend_runs():
@@ -202,3 +236,16 @@ def test_compare_and_newly_overloaded():
     assert t.loc[(1, h1), "baseline_overload"] and not t.loc[(1, h1), "scenario_overload"]
     assert t.loc[(3, h1), "newly_overloaded"] and t.loc[(3, h1), "baseline_entries"] == 0
     assert not t.loc[(2, h0), "scenario_overload"]  # entries == capacity is not overload
+
+
+def test_at_grid_ceiling_time_leaves_the_study_volume():
+    grid = SectorGrid(0, 10, 40, 50, fl_min=250, fl_max=410, layer_fl=40)
+    traj = make_traj({"F1": [(0, 0.5, 40.5, 39000), (1, 0.5, 40.5, 39000),
+                             (3, 0.5, 40.5, 39000)]})
+    before = count_load(traj, grid)
+    traj.loc[1, "altitude_ft"] = 41000
+    after = count_load(traj, grid)
+    s = compare(before, after, capacities(before)).summary
+    assert s["total_occupancy_min_baseline"] == 3
+    assert s["total_occupancy_min_scenario"] == 1
+    assert s["total_occupancy_min_delta"] == -2

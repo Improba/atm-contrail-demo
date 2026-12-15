@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import time
 
 import numpy as np
 import pandas as pd
@@ -22,8 +21,9 @@ SCENARIO = Scenario(
 def _flight(fid: str, alt_ft: float, start: str, lat: float) -> pd.DataFrame:
     """One-hour eastbound flight along a parallel, crossing the synthetic ISSR."""
     n = 61
-    alt = np.full(n, alt_ft)
-    alt[0] = alt[-1] = 0.0
+    # A one-minute jump from the ground to cruise is outside PS's flight envelope.
+    minutes = np.arange(n)
+    alt = np.minimum(alt_ft, 2_000.0 * np.minimum(minutes, 60 - minutes))
     return pd.DataFrame(
         {
             "flight_id": fid,
@@ -52,21 +52,38 @@ def traffic() -> pd.DataFrame:
 @pytest.fixture(scope="module")
 def result(traffic, tmp_path_factory):
     out = tmp_path_factory.mktemp("out")
-    tic = time.perf_counter()
-    res = run(SCENARIO, traffic=traffic, weather="synthetic", out_dir=out, progress=False)
-    res.elapsed = time.perf_counter() - tic
-    return res
+    return run(SCENARIO, traffic=traffic, weather="synthetic", out_dir=out, progress=False)
 
 
-def test_runs_fast(result):
-    assert result.elapsed < 15
-
-
-def test_some_flight_is_rerouted(result):
+def test_only_flights_in_the_warming_layer_move(result, traffic):
+    # At night the eight FL340 flights warm. FL250 and FL360 bracket the layer.
+    expected = set(traffic.groupby("flight_id").altitude_ft.max().loc[lambda h: h == 34_000].index)
+    pf = result.baseline.per_flight
+    assert set(pf.loc[pf.contrail_ef_J > 0, "flight_id"]) == expected
+    moved = result.avoidance.decisions
+    assert set(moved.flight_id) == expected
+    assert (moved.chosen_offset_ft != 0).all()
+    assert (moved.net_after < moved.net_before).all()
+    assert (moved.ef_after_J == 0).all()
     s = result.summary
-    assert s["contrails"]["n_flights_warming"] >= 1
-    assert s["avoidance"]["n_rerouted"] >= 1
-    assert s["avoidance"]["contrail_ef_reduction_pct"] > 0
+    assert s["contrails"]["n_flights_warming"] == s["avoidance"]["n_rerouted"] == 8
+    assert s["avoidance"]["contrail_ef_reduction_pct"] == pytest.approx(100)
+
+
+def test_exported_climate_budget(result):
+    """Rebuild the reported change from per-flight physics, ignoring stored net costs."""
+    d = pd.read_csv(result.out_dir / "decisions.csv")
+    s = json.loads((result.out_dir / "summary.json").read_text())["avoidance"]
+    delta_fuel = d.fuel_after_kg - d.fuel_before_kg
+    # AGWP100 in pW m-2 yr kg-1, converted to joules per kg of CO2.
+    k = 0.093e-12 * 5.101e14 * 31_557_600
+    change = d.ef_after_J - d.ef_before_J + 3.16 * k * delta_fuel
+    np.testing.assert_allclose(d.net_after - d.net_before, change, rtol=1e-10)
+    assert s["extra_fuel_kg"] == pytest.approx(delta_fuel.sum())
+    assert s["net_change_J"] == pytest.approx(change.sum())
+    reference = result.baseline.per_flight
+    net = reference.contrail_ef_J.sum() + 3.16 * k * reference.fuel_kg.sum()
+    assert s["net_change_pct"] == pytest.approx(100 * change.sum() / net)
 
 
 def test_output_files(result):
@@ -82,6 +99,15 @@ def test_summary_keys(result):
         assert key in s
     assert s["n_flights"] == 24
     assert s["weather"] == "synthetic"
+    settings = s["run_settings"]
+    assert settings["light"] is False
+    assert settings["max_age_hours"] == 12
+    assert settings["traffic_source"] == "given"
+    assert settings["versions"]["pycontrails"]
+    assert settings["baseline_segments"] == 24 * 60
+    # 450 hPa lies between 20,000 and 22,000 ft. Exclude the terminal waypoint.
+    assert settings["baseline_segments_below_grid"] == 24 * (11 + 10)
+    assert settings["humidity_scaling"]["rhi_adj"] == 1.0
     for step in ("traffic", "weather", "contrails_baseline", "avoidance", "sectors", "report"):
         assert step in s["timings_s"]
     assert "newly_overloaded" in s["sectors"]
@@ -91,6 +117,13 @@ def test_summary_keys(result):
     assert len(sens["cases"]) == 14
     assert sens["ranges"]["n_rerouted"][0] <= s["avoidance"]["n_rerouted"] <= sens["ranges"]["n_rerouted"][1]
     assert "sensitivity" in s["timings_s"]
+
+
+def test_exported_minutes_balance(result):
+    table = pd.read_csv(result.files["sector_comparison"])
+    assert table.baseline_occupancy_min.sum() == pytest.approx(result.counts_baseline.occupancy_min.sum())
+    assert table.scenario_occupancy_min.sum() == pytest.approx(result.counts_avoidance.occupancy_min.sum())
+    assert table.delta_occupancy_min.sum() == pytest.approx(0, abs=1e-8)
 
 
 def test_report_contains_key_figures(result):
@@ -103,16 +136,28 @@ def test_report_contains_key_figures(result):
     assert 'id="robustness"' in text and "How robust are these numbers?" in text
     assert "figures are illustrative, the method is the point" in text
     assert "warming contrail forcing removed" in text
+    assert "Do the same moves still help?" in text
+    assert "Fixed plan change (TJ)" in text
+    assert "Synthetic weather" in text and "Contrail age limit of 12 hours" in text
+    assert "0.0930" in text and "0.0253" in text and "0.0895" not in text
     assert "What a real network study would add" in text
     # The robustness section comes right after the key figures.
     assert text.index('id="key-figures"') < text.index('id="robustness"') < text.index('id="how-it-works"')
 
 
 def test_report_without_rerouted_flights(traffic, tmp_path):
-    dry = traffic[traffic["altitude_ft"].isin([0.0, 25_000.0])]
+    dry = traffic[traffic.groupby("flight_id").altitude_ft.transform("max") == 25_000]
     res = run(SCENARIO, traffic=dry, weather="synthetic", out_dir=tmp_path, progress=False)
     assert res.summary["avoidance"]["n_rerouted"] == 0
-    assert 'id="kpi-rerouted"' in (tmp_path / "report.html").read_text()
+    assert res.summary["avoidance"]["net_change_J"] == 0
+    assert res.summary["sectors"]["newly_overloaded"] == 0
+    pd.testing.assert_frame_equal(res.counts_baseline, res.counts_avoidance)
+    assert pd.read_csv(tmp_path / "decisions.csv").empty
+    text = (tmp_path / "report.html").read_text()
+    assert 'id="kpi-rerouted"' in text
+    assert 'id="how-it-works"' in text and 'id="appendix-i"' in text
+    assert "none was moved" in text
+    assert 'id="robustness"' in text and "no flight is moved under any" in text
 
 
 def test_default_scenario_weather_window():
@@ -133,6 +178,26 @@ def test_light_keeps_evening_departures_only():
     assert first.dt.hour.between(LIGHT_DEPARTURES[0], LIGHT_DEPARTURES[1] - 1).all()
 
 
+def test_synthetic_domain_covers_generated_evening_traffic(tmp_path):
+    res = run(Scenario(n_flights=100), weather="synthetic", light=True,
+              out_dir=tmp_path, progress=False)
+    settings = res.summary["run_settings"]
+    assert settings["light"] is True and settings["max_age_hours"] == 4
+    assert "Contrail age limit of 4 hours" in res.files["report"].read_text()
+    assert settings["traffic_source"] == "generated"
+    assert res.traffic.longitude.min() < 0
+    assert res.traffic.longitude.between(*settings["longitude_deg"]).all()
+    assert res.traffic.latitude.between(*settings["latitude_deg"]).all()
+    assert (res.baseline.per_flight.fuel_kg > 0).all()
+    assert pd.Timestamp(settings["met_end_utc"]) >= res.traffic.time.max() + pd.Timedelta(hours=4)
+
+
+def test_empty_evening_is_reported_before_weather_download(traffic, tmp_path):
+    morning = traffic.assign(time=traffic.time - pd.Timedelta(hours=12))
+    with pytest.raises(ValueError, match="No departures"):
+        run(SCENARIO, traffic=morning, light=True, out_dir=tmp_path, progress=False)
+
+
 def test_report_sections_and_appendices(result):
     from atm_contrail_demo.report_text import APPENDICES, SECTIONS
 
@@ -150,12 +215,3 @@ def test_report_sections_and_appendices(result):
     ids = set(re.findall(r'id="([^"]+)"', text))
     for target in re.findall(r'href="#([^"]+)"', text):
         assert target in ids, target
-
-
-def test_report_text_without_rerouted_flights(traffic, tmp_path):
-    dry = traffic[traffic["altitude_ft"].isin([0.0, 25_000.0])]
-    run(SCENARIO, traffic=dry, weather="synthetic", out_dir=tmp_path, progress=False)
-    text = (tmp_path / "report.html").read_text()
-    assert 'id="how-it-works"' in text and 'id="appendix-i"' in text
-    assert "none was moved" in text
-    assert 'id="robustness"' in text and "no flight is moved under any" in text

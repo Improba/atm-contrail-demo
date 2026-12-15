@@ -37,7 +37,8 @@ Conventions that are NOT confirmed by the sources, and the choices made here:
   * Longitude sign: east positive, west negative (assumed, as for latitude).
   * Flight level = altitude_ft / 100 rounded to an integer, so reading back
     loses altitude detail below 100 ft.
-  * Times are naive UTC and rounded to whole seconds.
+  * Times are naive UTC and rounded to whole seconds. Waypoints falling in the
+    same rounded second are merged, preserving departure and arrival positions.
   * Point names are synthetic ("P000001", ...), unique within a flight; the
     sources do not say what names are expected for free-form points.
   * Status is derived from the flight-level change of each segment (the
@@ -134,7 +135,17 @@ def write_so6(traj: pd.DataFrame, path, decimate_seconds: float | None = None) -
             flight = _decimate(flight, decimate_seconds)
         if len(flight) < 2:
             continue
-        time = flight["time"].dt.round("s").reset_index(drop=True)
+        time = flight["time"].dt.round("s")
+        # A final fractional minute may round to the same second as the
+        # preceding sample. Keep the actual arrival and avoid zero-time legs.
+        if time.duplicated().any():
+            if time.iloc[0] == time.iloc[-1]:
+                raise ValueError(f"flight {fid!r} is shorter than SO6 time resolution")
+            keep = ~time.duplicated(keep="last")
+            keep[time == time.iloc[0]] = False
+            keep.iloc[0] = True
+            flight, time = flight[keep], time[keep]
+        stamps = [t.strftime("%y%m%d%H%M%S") for t in time]
         lat = flight["latitude"].to_numpy(float)
         lon = flight["longitude"].to_numpy(float)
         fl = np.rint(flight["altitude_ft"].to_numpy(float) / 100.0).astype(int)
@@ -145,10 +156,10 @@ def write_so6(traj: pd.DataFrame, path, decimate_seconds: float | None = None) -
         for i in range(len(flight) - 1):
             fields = (
                 f"P{i + 1:06d}_P{i + 2:06d}", *head,
-                time[i].strftime("%H%M%S"), time[i + 1].strftime("%H%M%S"),
+                stamps[i][6:], stamps[i + 1][6:],
                 str(fl[i]), str(fl[i + 1]), str(_status(fl[i], fl[i + 1])),
                 callsign,
-                time[i].strftime("%y%m%d"), time[i + 1].strftime("%y%m%d"),
+                stamps[i][:6], stamps[i + 1][:6],
                 f"{lat[i] * 60:.4f}", f"{lon[i] * 60:.4f}",
                 f"{lat[i + 1] * 60:.4f}", f"{lon[i + 1] * 60:.4f}",
                 str(number), str(i + 1), f"{dist[i]:.3f}", "0",

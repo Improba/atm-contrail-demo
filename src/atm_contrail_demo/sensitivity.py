@@ -6,8 +6,8 @@ Two families of cases are computed from a finished :class:`~.pipeline.RunResult`
 contrail energy forcing (EF) against the CO2 of the extra fuel. Four rules are tried:
 
 - ``AGWP100``: CO2 over 100 years, contrail EF counted fully (the main case);
-- ``AGWP20``: CO2 over 20 years (AGWP20 = 0.0243 pW m-2 yr kg-1, IPCC AR6 Table
-  7.SM.7), so CO2 weighs about 3.7 times less;
+- ``AGWP20``: CO2 over 20 years (IPCC AR6 Table 7.SM.7, corrected in the 2025
+  errata), so CO2 weighs about 3.7 times less;
 - ``AGWP100 + efficacy 0.42``: contrail EF scaled by 0.42 (effective / plain
   radiative forcing of contrail cirrus, Lee et al., 2021), in the decision and in the
   net total, CO2 still over 100 years;
@@ -20,6 +20,10 @@ The candidate flights and their options are identical in every case: only the ru
 that picks an option changes. The per-flight results of the options, computed once by
 the main run (:attr:`~.avoidance.AvoidanceResult.option_results`), are reused, so the
 contrail model is not run again.
+
+Each metric also scores the **fixed main plan** against the unchanged baseline.
+This tests whether the same decisions still help after the weights change.
+Re-optimising alone guarantees a non-positive change in the objective.
 
 **Network** (changes how the same moved traffic is judged). For the decision of the
 main case: capacity rules (baseline P90 x 1.0, P95 x 1.1, P99 x 1.2, and P95 x 1.1
@@ -46,6 +50,7 @@ from .avoidance import (
     CONTRAIL_EFFICACY_LEE2021,
     plan_avoidance,
 )
+from .contrails import CO2_PER_KG_FUEL
 from .sectors import SectorGrid, capacities, compare, count_load
 
 #: Capacity of a "busy" sector (entries per hour) and floor of the floor rule.
@@ -100,7 +105,28 @@ COLUMNS = [
     "group", "case", "label", "main",
     "n_rerouted", "warming_ef_removed_J", "extra_fuel_pct", "net_change_pct",
     "overloaded_baseline", "overloaded_avoidance", "newly_overloaded", "newly_overloaded_busy",
+    "net_change_J", "fixed_plan_net_change_J", "fixed_plan_worse_flights",
 ]  # fmt: skip
+
+
+def score_fixed_plan(decisions: pd.DataFrame, case: MetricCase) -> dict:
+    """Reprice the saved moves without changing their trajectories or rerunning CoCiP.
+
+    Only the differences are needed. Flights left unchanged contribute zero.
+    A positive difference means that the move costs more than flying the baseline.
+    """
+    if decisions["chosen_offset_ft"].isna().any():
+        raise ValueError("Missing chosen offset in decisions")
+    moved = decisions.loc[decisions["chosen_offset_ft"] != 0]
+    delta_ef = moved["ef_after_J"] - moved["ef_before_J"]
+    delta_co2 = CO2_PER_KG_FUEL * (moved["fuel_after_kg"] - moved["fuel_before_kg"])
+    delta = case.efficacy * delta_ef + case.co2_ef_J_per_kg_co2 * delta_co2
+    if not np.isfinite(delta.to_numpy(dtype=float)).all():
+        raise ValueError("Incomplete or non-finite fixed-plan inputs")
+    return {
+        "fixed_plan_net_change_J": float(delta.sum()),
+        "fixed_plan_worse_flights": int((delta > 0).sum()),
+    }
 
 
 def _network(counts_b: pd.DataFrame, counts_a: pd.DataFrame, rule: CapacityRule) -> dict:
@@ -168,6 +194,8 @@ def run_sensitivity(run_result, met=None, rad=None, *, evaluator=None) -> pd.Dat
                 "warming_ef_removed_J": a["warming_ef_removed_J"],
                 "extra_fuel_pct": a["extra_fuel_pct"],
                 "net_change_pct": a["net_change_pct"],
+                "net_change_J": a["net_change_J"],
+                **score_fixed_plan(avoid.decisions, case),
                 **_network(r.counts_baseline, counts_a, main_rule),
             }
         )
@@ -223,6 +251,8 @@ def summarise(table: pd.DataFrame) -> dict:
             "warming_ef_removed_J": _range(m["warming_ef_removed_J"]),
             "extra_fuel_pct": _range(m["extra_fuel_pct"]),
             "net_change_pct": _range(m["net_change_pct"]),
+            "fixed_plan_net_change_J": _range(m["fixed_plan_net_change_J"]),
+            "fixed_plan_worse_flights": _range(m["fixed_plan_worse_flights"]),
             "newly_overloaded_metric": _range(m["newly_overloaded"]),
             "newly_overloaded_capacity": _range(c["newly_overloaded"]),
             "newly_overloaded_geometry": _range(g["newly_overloaded"]),
